@@ -1,4 +1,5 @@
 import { query } from "@/lib/db";
+import { assertRunAccess } from "@/lib/api-auth";
 import { apiUser, jsonError } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -8,8 +9,9 @@ type Context = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, context: Context) {
   try {
-    await apiUser();
+    const user = await apiUser();
     const { id } = await context.params;
+    await assertRunAccess(id, user);
     const encoder = new TextEncoder();
     let closed = false;
     const stream = new ReadableStream({

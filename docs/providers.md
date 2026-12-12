@@ -192,6 +192,28 @@ API Key 使用 AES-256-GCM 加密后保存。运行 Worker 时才会解密。
 }
 ```
 
+## Token 统计
+
+适配器会自动读取常见 Usage 路径：
+
+- `usage.prompt_tokens` / `usage.input_tokens`
+- `usage.completion_tokens` / `usage.output_tokens`
+- `usage.total_tokens`
+- `data.usage.*`、`metrics.*`、`token_usage.*`
+
+模型 API 没有返回 Token 时，NovaFlow 会根据提示词和负面提示词进行透明估算，并在运行记录中标记 `estimated`。自定义 API 可以显式指定：
+
+```json
+{
+  "usagePath": "data.usage",
+  "promptTokensPath": "prompt_tokens",
+  "completionTokensPath": "completion_tokens",
+  "totalTokensPath": "total_tokens"
+}
+```
+
+如果响应把 Usage 放在其他对象中，`usagePath` 会先定位该对象，再读取其中的 Token 子路径。
+
 ## 安全边界
 
 - 默认阻止访问 localhost、内网 IP 和 `.local` 域名，防止 API 配置被用于 SSRF。

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query } from "@/lib/db";
+import { assertWorkflowAccess } from "@/lib/api-auth";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
 import { GraphSchema } from "@/lib/workflow";
 
@@ -10,10 +11,10 @@ type Context = { params: Promise<{ id: string }> };
 
 export async function GET(_request: Request, context: Context) {
   try {
-    await apiUser();
+    const user = await apiUser();
     const { id } = await context.params;
+    await assertWorkflowAccess(id, user);
     const result = await query("SELECT * FROM workflows WHERE id = $1", [id]);
-    if (!result.rowCount) return NextResponse.json({ error: "工作流不存在" }, { status: 404 });
     return NextResponse.json({ workflow: result.rows[0] });
   } catch (error) {
     return jsonError(error);
@@ -23,8 +24,9 @@ export async function GET(_request: Request, context: Context) {
 export async function PATCH(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
-    await apiUser();
+    const user = await apiUser();
     const { id } = await context.params;
+    const access = await assertWorkflowAccess(id, user);
     const body = z
       .object({
         name: z.string().trim().min(1).max(100).optional(),
@@ -33,11 +35,9 @@ export async function PATCH(request: Request, context: Context) {
         version: z.number().int().positive().optional()
       })
       .parse(await request.json());
-    const existing = await query<{ version: number }>("SELECT version FROM workflows WHERE id = $1", [id]);
-    if (!existing.rowCount) return NextResponse.json({ error: "工作流不存在" }, { status: 404 });
-    if (body.version && body.version !== existing.rows[0].version) {
+    if (body.version && body.version !== access.version) {
       return NextResponse.json(
-        { error: "工作流已被其他窗口修改，请刷新后再保存", currentVersion: existing.rows[0].version },
+        { error: "工作流已被其他窗口修改，请刷新后再保存", currentVersion: access.version },
         { status: 409 }
       );
     }
@@ -61,10 +61,10 @@ export async function PATCH(request: Request, context: Context) {
 export async function DELETE(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
-    await apiUser();
+    const user = await apiUser();
     const { id } = await context.params;
-    const result = await query("DELETE FROM workflows WHERE id = $1 RETURNING id", [id]);
-    if (!result.rowCount) return NextResponse.json({ error: "工作流不存在" }, { status: 404 });
+    await assertWorkflowAccess(id, user);
+    await query("DELETE FROM workflows WHERE id = $1", [id]);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return jsonError(error);

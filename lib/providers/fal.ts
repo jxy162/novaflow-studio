@@ -1,5 +1,6 @@
 ﻿import { abortableSleep, providerFetch, readProviderJson, collectMediaUrls, getPath } from "./http";
 import { applyFieldMap, type FieldMap, type GenerationRequest, type GenerationResult, type ProviderRow } from "./types";
+import { extractProviderUsage } from "../token-usage";
 
 export async function generateFal(
   provider: ProviderRow,
@@ -33,7 +34,7 @@ export async function generateFal(
   const requestId = String(record.request_id || record.requestId || "");
   if (!requestId) {
     const urls = collectMediaUrls(created);
-    if (urls.length) return { urls, raw: created };
+    if (urls.length) return { urls, raw: created, usage: extractProviderUsage(created, config) ?? undefined };
     throw new Error("fal.ai did not return a request id");
   }
 
@@ -68,7 +69,7 @@ export async function generateFal(
       const configured = configuredPath ? getPath(result, configuredPath) : undefined;
       const urls = typeof configured === "string" ? [configured] : collectMediaUrls(result);
       if (!urls.length) throw new Error("fal.ai completed without a downloadable video URL");
-      return { urls, raw: result, requestId };
+      return { urls, raw: result, requestId, usage: extractProviderUsage(result, config) ?? undefined };
     }
   }
   throw new Error("fal.ai generation timed out");

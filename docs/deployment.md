@@ -66,6 +66,19 @@ PUBLIC_APP_URL=https://video.example.com
 docker compose up -d --force-recreate web worker
 ```
 
+## 账号策略
+
+```env
+ALLOW_REGISTRATION=true
+DEFAULT_TOKEN_LIMIT=0
+ADMIN_USERNAME=admin
+```
+
+- `ALLOW_REGISTRATION=false` 会关闭公开注册，只允许管理员在后台创建账号。
+- `DEFAULT_TOKEN_LIMIT` 是注册用户的初始 Token 配额，`0` 表示不限。
+- 修改管理员密码或用户名后重启 `migrate`/`web` 服务，迁移脚本会同步管理员账号。
+- 用户被停用后，其现有会话会在下一次请求时失效。
+
 ## 备份
 
 数据库：

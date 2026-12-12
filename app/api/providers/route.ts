@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { encryptSecret } from "@/lib/crypto";
 import { query } from "@/lib/db";
+import { requireAdminUser } from "@/lib/api-auth";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
 import { PROVIDER_KINDS } from "@/lib/types";
 
@@ -36,7 +37,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     assertMutationOrigin(request);
-    await apiUser();
+    await requireAdminUser();
     const body = z
       .object({
         name: z.string().trim().min(1).max(80),

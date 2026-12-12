@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
+import { assertRunAccess } from "@/lib/api-auth";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -9,8 +10,9 @@ type Context = { params: Promise<{ id: string }> };
 export async function POST(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
-    await apiUser();
+    const user = await apiUser();
     const { id } = await context.params;
+    await assertRunAccess(id, user);
     const result = await query<{ status: string; cancel_requested: boolean }>(
       `UPDATE runs
           SET cancel_requested = true,

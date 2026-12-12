@@ -1,15 +1,16 @@
 ﻿"use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, LoaderCircle, Sparkles, Workflow, Zap } from "lucide-react";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/primitives";
 
-export function LoginClient() {
+export function LoginClient({ registrationEnabled }: { registrationEnabled: boolean }) {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [visible, setVisible] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -23,7 +24,7 @@ export function LoginClient() {
       const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ identifier, password })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "登录失败");
@@ -56,7 +57,8 @@ export function LoginClient() {
           <h1 className="max-w-xl text-5xl font-semibold leading-[1.05] tracking-[-0.055em] text-[#f5f6f1] xl:text-6xl">
             把视频创意，
             <br />
-            编排成一条<span className="text-[var(--accent)]">可复用</span>的<br />生产线。
+            编排成一条<span className="text-[var(--accent)]">可复用</span>的<br />
+            生产线。
           </h1>
           <p className="mt-6 max-w-lg text-[15px] leading-7 text-[var(--muted)]">
             连接 fal、Replicate、Runway，或接入你自己的视频 API。以节点搭建、批量运行、持续产出。
@@ -65,7 +67,7 @@ export function LoginClient() {
             {[
               { icon: Workflow, label: "可视工作流", value: "DAG 编排" },
               { icon: Zap, label: "异步执行", value: "队列 + Worker" },
-              { icon: Sparkles, label: "自带模型", value: "自定义 API" }
+              { icon: Sparkles, label: "用量追踪", value: "Token 统计" }
             ].map((item) => (
               <div key={item.label} className="rounded-2xl border border-white/[0.075] bg-white/[0.025] p-4">
                 <item.icon className="mb-5 size-4 text-[var(--accent)]" />
@@ -94,13 +96,13 @@ export function LoginClient() {
             <p className="mt-2 text-sm text-[var(--muted)]">登录你的 NovaFlow 工作空间</p>
           </div>
           <form onSubmit={submit} className="space-y-5">
-            <Field label="邮箱">
+            <Field label="用户名或邮箱">
               <Input
-                type="email"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                placeholder="you@studio.com"
-                autoComplete="email"
+                type="text"
+                value={identifier}
+                onChange={(event) => setIdentifier(event.target.value)}
+                placeholder="用户名"
+                autoComplete="username"
                 required
                 className="h-11"
               />
@@ -137,9 +139,15 @@ export function LoginClient() {
               {!loading ? <ArrowRight className="size-4" /> : null}
             </Button>
           </form>
-          <p className="mt-8 text-center text-[11px] leading-5 text-[var(--subtle)]">
-            账号由部署管理员通过环境变量创建。
-            <br />
+          {registrationEnabled ? (
+            <p className="mt-6 text-center text-xs text-[var(--subtle)]">
+              还没有账号？
+              <Link href="/register" className="ml-1 font-medium text-[var(--accent)] hover:underline">
+                创建账号
+              </Link>
+            </p>
+          ) : null}
+          <p className="mt-6 text-center text-[11px] leading-5 text-[var(--subtle)]">
             会话使用 HttpOnly、SameSite Cookie 保护。
           </p>
         </div>
@@ -147,4 +155,3 @@ export function LoginClient() {
     </main>
   );
 }
-

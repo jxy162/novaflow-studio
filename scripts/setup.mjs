@@ -18,8 +18,11 @@ DATABASE_URL=postgresql://novaflow:__POSTGRES_PASSWORD__@db:5432/novaflow
 AUTH_SECRET=${secret}
 APP_ENCRYPTION_KEY=${encryptionKey}
 ADMIN_EMAIL=admin@novaflow.local
+ADMIN_USERNAME=admin
 ADMIN_NAME=Studio Admin
 ADMIN_PASSWORD=${password}
+ALLOW_REGISTRATION=true
+DEFAULT_TOKEN_LIMIT=0
 PUBLIC_APP_URL=http://localhost:3000
 STORAGE_DIR=/data
 WORKER_CONCURRENCY=2
@@ -33,6 +36,6 @@ const postgresPassword = /POSTGRES_PASSWORD=(.*)/.exec(content)?.[1];
 if (!postgresPassword) throw new Error("Failed to generate database password");
 writeFileSync(".env", content.replace("__POSTGRES_PASSWORD__", encodeURIComponent(postgresPassword)), { mode: 0o600 });
 console.log("Created .env");
-console.log(`Admin login: admin@novaflow.local`);
+console.log(`Admin login: admin / admin@novaflow.local`);
 console.log(`Admin password: ${password}`);
 console.log("Change PUBLIC_APP_URL to your public HTTPS origin before using image-to-video providers.");

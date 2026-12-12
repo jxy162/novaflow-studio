@@ -1,5 +1,6 @@
 ﻿import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
+import { extractProviderUsage } from "../token-usage";
 
 function runwayRatio(aspectRatio?: string, resolution?: string) {
   if (!aspectRatio) return undefined;
@@ -86,5 +87,5 @@ export async function generateRunway(
         ? task.output.filter((item): item is string => typeof item === "string")
         : collectMediaUrls(task.output);
   if (!urls.length) throw new Error("Runway completed without a downloadable video URL");
-  return { urls, raw: task, requestId: id };
+  return { urls, raw: task, requestId: id, usage: extractProviderUsage(task, config) ?? undefined };
 }

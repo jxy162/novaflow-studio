@@ -41,12 +41,21 @@ export async function createAsset(input: {
   source: string;
   thumbnailPath?: string | null;
   runId?: string | null;
+  ownerId?: string | null;
   metadata?: Record<string, unknown>;
 }) {
+  let ownerId = input.ownerId ?? null;
+  if (!ownerId && input.runId) {
+    const owner = await query<{ created_by: string | null }>(
+      "SELECT created_by FROM runs WHERE id = $1",
+      [input.runId]
+    );
+    ownerId = owner.rows[0]?.created_by ?? null;
+  }
   const result = await query<AssetRecord>(
     `INSERT INTO assets
-      (kind, name, storage_path, mime_type, size_bytes, width, height, duration_seconds, source, thumbnail_path, run_id, metadata)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+      (kind, name, storage_path, mime_type, size_bytes, width, height, duration_seconds, source, thumbnail_path, run_id, owner_id, metadata)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      RETURNING *`,
     [
       input.kind,
@@ -60,6 +69,7 @@ export async function createAsset(input: {
       input.source,
       input.thumbnailPath ?? null,
       input.runId ?? null,
+      ownerId,
       JSON.stringify(input.metadata ?? {})
     ]
   );

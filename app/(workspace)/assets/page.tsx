@@ -8,7 +8,10 @@ export const metadata = { title: "资产库" };
 export const dynamic = "force-dynamic";
 
 export default async function AssetsPage() {
-  await requirePageUser();
-  const result = await query<AssetRecord>("SELECT * FROM assets ORDER BY created_at DESC LIMIT 200");
+  const user = await requirePageUser();
+  const result = await query<AssetRecord>(
+    "SELECT * FROM assets WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 200",
+    [user.id]
+  );
   return <AssetsClient initialAssets={result.rows.map(serializeAsset)} />;
 }

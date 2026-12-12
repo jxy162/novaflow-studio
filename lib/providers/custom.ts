@@ -1,5 +1,6 @@
 ﻿import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
+import { extractProviderUsage } from "../token-usage";
 
 type PlaceholderMap = Record<string, unknown>;
 
@@ -81,7 +82,7 @@ export async function generateCustom(
           ? configured.filter((item): item is string => typeof item === "string")
           : collectMediaUrls(created);
     if (!urls.length) throw new Error("Custom provider returned no result URL");
-    return { urls, raw: created, requestId: requestId || undefined };
+    return { urls, raw: created, requestId: requestId || undefined, usage: extractProviderUsage(created, config) ?? undefined };
   }
 
   if (!requestId) throw new Error(`Custom provider response is missing "${idPath}"`);
@@ -138,7 +139,7 @@ export async function generateCustom(
             ? configured.filter((item): item is string => typeof item === "string")
             : collectMediaUrls(final);
       if (!urls.length) throw new Error("Custom provider completed without a downloadable result URL");
-      return { urls, raw: final, requestId };
+      return { urls, raw: final, requestId, usage: extractProviderUsage(final, config) ?? undefined };
     }
   }
   throw new Error("Custom provider generation timed out");

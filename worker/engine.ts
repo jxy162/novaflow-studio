@@ -21,6 +21,7 @@ import { assertSafeOutboundUrl } from "../lib/providers/http";
 import { generateVideo, getProvider } from "../lib/providers";
 import type { AssetRecord, WorkflowGraph, WorkflowNode } from "../lib/types";
 import { GraphSchema, executionPlan } from "../lib/workflow";
+import { estimateGenerationTokens, mergeUsage, type TokenUsage } from "../lib/token-usage";
 
 const execFileAsync = promisify(execFile);
 
@@ -40,6 +41,7 @@ type NodeValue = {
   imageList?: MediaValue[];
   videos?: MediaValue[];
   raw?: unknown;
+  usage?: TokenUsage;
 };
 
 type RunRow = {
@@ -47,6 +49,7 @@ type RunRow = {
   workflow_id: string;
   workflow_name: string;
   input: Record<string, unknown>;
+  created_by: string | null;
 };
 
 export class CancelledError extends Error {
@@ -209,6 +212,7 @@ async function downloadGeneratedVideo(
     source: providerName,
     thumbnailPath: thumb,
     runId: run.id,
+    ownerId: run.created_by,
     metadata: { provider: providerName, sourceUrl: url }
   });
   return toMedia(asset);
@@ -238,6 +242,7 @@ async function createLocalVideoAsset(
     source: "ffmpeg",
     thumbnailPath: thumb,
     runId: run.id,
+    ownerId: run.created_by,
     metadata
   });
   return toMedia(asset);
@@ -316,6 +321,7 @@ async function extractFrame(run: RunRow, node: WorkflowNode, video: MediaValue):
     sizeBytes: info.size,
     source: "ffmpeg",
     runId: run.id,
+    ownerId: run.created_by,
     metadata: { operation: "extract-frame", timestamp, inputAssetId: video.assetId }
   });
   return toMedia(asset);
@@ -371,18 +377,20 @@ async function executeNode(
     const image = imageValues.find((value) => value.image)?.image;
     const extra = node.data.config.extra;
     const providerRow = await getProvider(providerId);
+    const count = Math.max(1, Math.min(4, configNumber(node, "count") || 1));
+    const renderedPrompt = renderPrompt(prompt, run.input);
     const result = await generateVideo(
       providerRow,
       {
         model,
-        prompt: renderPrompt(prompt, run.input),
+        prompt: renderedPrompt,
         negativePrompt: configString(node, "negativePrompt") || undefined,
         imageUrl: image?.publicUrl,
         duration: configNumber(node, "duration"),
         aspectRatio: configString(node, "aspectRatio") || undefined,
         resolution: configString(node, "resolution") || undefined,
         seed: configNumber(node, "seed"),
-        count: Math.max(1, Math.min(4, configNumber(node, "count") || 1)),
+        count,
         extra: extra && typeof extra === "object" && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {}
       },
       async (message) => emit(run.id, message, "info", node.id),
@@ -392,7 +400,14 @@ async function executeNode(
     for (let index = 0; index < result.urls.length; index += 1) {
       videos.push(await downloadGeneratedVideo(run, node, result.urls[index], index, providerRow.name, signal));
     }
-    return { videos, raw: result.raw };
+    const usage =
+      result.usage ??
+      estimateGenerationTokens({
+        prompt: renderedPrompt,
+        negativePrompt: configString(node, "negativePrompt") || undefined,
+        count
+      });
+    return { videos, raw: result.raw, usage };
   }
 
   if (node.type === "stitch") {
@@ -455,6 +470,7 @@ export async function executeRun(run: RunRow) {
   if (!plan.length) throw new Error("工作流没有可执行节点");
 
   const outputs = new Map<string, NodeValue>();
+  const usageValues: TokenUsage[] = [];
   const abortController = new AbortController();
   const cancelWatcher = setInterval(() => {
     void isCancelled(run.id)
@@ -474,6 +490,7 @@ export async function executeRun(run: RunRow) {
       try {
         const value = await executeNode(run, node, graph, outputs, abortController.signal);
         outputs.set(node.id, value);
+        if (value.usage) usageValues.push(value.usage);
         await emit(run.id, `${nodeLabel(node)} 完成`, "success", node.id);
       } catch (error) {
         if (abortController.signal.aborted || (await isCancelled(run.id))) throw new CancelledError();
@@ -488,6 +505,11 @@ export async function executeRun(run: RunRow) {
     }
   } finally {
     clearInterval(cancelWatcher);
+    const usage = mergeUsage(usageValues);
+    await query(
+      "UPDATE runs SET prompt_tokens = $2, completion_tokens = $3, total_tokens = $4, token_source = $5 WHERE id = $1",
+      [run.id, usage.promptTokens, usage.completionTokens, usage.totalTokens, usage.source]
+    );
   }
 
   if (await isCancelled(run.id)) throw new CancelledError();

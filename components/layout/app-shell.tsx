@@ -11,30 +11,61 @@ import {
   LayoutDashboard,
   LogOut,
   Plus,
-  Settings2,
-  Sparkles
+  ShieldCheck,
+  Sparkles,
+  UserRound,
+  Users
 } from "lucide-react";
 import { Logo } from "./logo";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SessionUser } from "@/lib/auth";
 
-const NAV = [
+const WORKSPACE_NAV = [
   { href: "/", label: "概览", icon: LayoutDashboard },
   { href: "/projects", label: "项目", icon: FolderKanban },
   { href: "/assets", label: "资产库", icon: Images },
-  { href: "/runs", label: "运行记录", icon: Clapperboard },
+  { href: "/runs", label: "运行记录", icon: Clapperboard }
+];
+
+const ADMIN_NAV = [
+  { href: "/admin", label: "管理后台", icon: ShieldCheck },
+  { href: "/admin/users", label: "用户管理", icon: Users },
   { href: "/settings/providers", label: "模型服务", icon: Boxes }
 ];
 
 export function AppShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
+  const mobileNav =
+    user.role === "admin"
+      ? [...WORKSPACE_NAV, ADMIN_NAV[0]]
+      : [...WORKSPACE_NAV, { href: "/account", label: "账户", icon: UserRound }];
 
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
     router.push("/login");
     router.refresh();
+  }
+
+  function navLink(item: { href: string; label: string; icon: typeof LayoutDashboard }) {
+    const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+    return (
+      <Link
+        key={item.href}
+        href={item.href}
+        className={cn(
+          "group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-[var(--muted)] transition",
+          active
+            ? "bg-white/[0.07] text-[var(--text)] shadow-[inset_0_1px_0_rgba(255,255,255,.04)]"
+            : "hover:bg-white/[0.035] hover:text-[var(--text)]"
+        )}
+      >
+        <item.icon className={cn("size-4", active ? "text-[var(--accent)]" : "text-[var(--subtle)]")} />
+        {item.label}
+        {active ? <ChevronRight className="ml-auto size-3 text-[var(--subtle)]" /> : null}
+      </Link>
+    );
   }
 
   return (
@@ -58,25 +89,19 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
           <div className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--subtle)]">
             Workspace
           </div>
-          {NAV.map((item) => {
-            const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                className={cn(
-                  "group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-[var(--muted)] transition",
-                  active
-                    ? "bg-white/[0.07] text-[var(--text)] shadow-[inset_0_1px_0_rgba(255,255,255,.04)]"
-                    : "hover:bg-white/[0.035] hover:text-[var(--text)]"
-                )}
-              >
-                <item.icon className={cn("size-4", active ? "text-[var(--accent)]" : "text-[var(--subtle)]")} />
-                {item.label}
-                {active ? <ChevronRight className="ml-auto size-3 text-[var(--subtle)]" /> : null}
-              </Link>
-            );
-          })}
+          {WORKSPACE_NAV.map(navLink)}
+          {user.role === "admin" ? (
+            <>
+              <div className="mb-2 mt-5 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--subtle)]">
+                Administration
+              </div>
+              {ADMIN_NAV.map(navLink)}
+            </>
+          ) : null}
+          <div className="mb-2 mt-5 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--subtle)]">
+            Account
+          </div>
+          {navLink({ href: "/account", label: "账户设置", icon: UserRound })}
         </nav>
         <div className="p-3">
           <div className="mb-3 rounded-xl border border-white/[0.065] bg-white/[0.025] p-3">
@@ -90,13 +115,18 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             </p>
           </div>
           <div className="flex items-center gap-2 rounded-xl px-2 py-2">
-            <div className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[var(--accent)]/80 to-[#5d761e] text-[11px] font-bold text-[#121508]">
-              {user.name.slice(0, 1).toUpperCase()}
-            </div>
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-medium">{user.name}</div>
-              <div className="truncate text-[10px] text-[var(--subtle)]">{user.email}</div>
-            </div>
+            <Link href="/account" className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[var(--accent)]/80 to-[#5d761e] text-[11px] font-bold text-[#121508]">
+              {user.username.slice(0, 1).toUpperCase()}
+            </Link>
+            <Link href="/account" className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-xs font-medium">{user.username}</span>
+                {user.role === "admin" ? (
+                  <span className="rounded bg-[var(--accent)]/[0.08] px-1 py-0.5 text-[8px] uppercase tracking-[0.08em] text-[var(--accent)]">Admin</span>
+                ) : null}
+              </div>
+              <div className="truncate text-[10px] text-[var(--subtle)]">{user.email || "本地账号"}</div>
+            </Link>
             <button
               onClick={logout}
               className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-white/[0.05] hover:text-white"
@@ -122,7 +152,7 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
       </div>
 
       <nav className="fixed inset-x-0 bottom-0 z-40 flex h-16 items-center justify-around border-t border-white/[0.08] bg-[#0c0d10]/95 px-2 backdrop-blur-xl lg:hidden">
-        {NAV.slice(0, 5).map((item) => {
+        {mobileNav.map((item) => {
           const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
           return (
             <Link

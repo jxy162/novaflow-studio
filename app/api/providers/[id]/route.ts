@@ -2,6 +2,7 @@
 import { z } from "zod";
 import { encryptSecret } from "@/lib/crypto";
 import { query } from "@/lib/db";
+import { requireAdminUser } from "@/lib/api-auth";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
 import { PROVIDER_KINDS } from "@/lib/types";
 
@@ -25,7 +26,7 @@ function publicProvider(row: Record<string, unknown>) {
 export async function PATCH(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
-    await apiUser();
+    await requireAdminUser();
     const { id } = await context.params;
     const body = z
       .object({
@@ -70,7 +71,7 @@ export async function PATCH(request: Request, context: Context) {
 export async function DELETE(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
-    await apiUser();
+    await requireAdminUser();
     const { id } = await context.params;
     const result = await query("DELETE FROM providers WHERE id = $1 RETURNING id", [id]);
     if (!result.rowCount) return NextResponse.json({ error: "模型服务不存在" }, { status: 404 });

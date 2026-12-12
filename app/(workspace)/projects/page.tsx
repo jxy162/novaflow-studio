@@ -11,7 +11,7 @@ export default async function ProjectsPage({
 }: {
   searchParams: Promise<{ create?: string }>;
 }) {
-  await requirePageUser();
+  const user = await requirePageUser();
   const params = await searchParams;
   const result = await query<Project>(
     `SELECT w.*,
@@ -19,7 +19,9 @@ export default async function ProjectsPage({
             (SELECT count(*)::int FROM runs r WHERE r.workflow_id = w.id AND r.status = 'succeeded') AS success_count,
             (SELECT max(r.created_at) FROM runs r WHERE r.workflow_id = w.id) AS last_run_at
        FROM workflows w
-      ORDER BY w.updated_at DESC`
+      WHERE w.created_by = $1
+      ORDER BY w.updated_at DESC`,
+    [user.id]
   );
   return <ProjectsClient initialWorkflows={result.rows} openCreate={params.create === "1"} />;
 }

@@ -61,6 +61,7 @@ async function claimRun() {
       workflow_id: string;
       workflow_name: string;
       input: Record<string, unknown>;
+      created_by: string | null;
     }>(
       `WITH candidate AS (
          SELECT id FROM runs
@@ -72,7 +73,7 @@ async function claimRun() {
        UPDATE runs
           SET status = 'running', started_at = now(), heartbeat_at = now(), worker_id = $1, progress = 1
         WHERE id = (SELECT id FROM candidate)
-        RETURNING id, workflow_id, workflow_name, input`,
+        RETURNING id, workflow_id, workflow_name, input, created_by`,
       [workerId]
     );
     return result.rows[0] || null;

@@ -5,7 +5,7 @@
 > 设计参考了 ReUI 的现代组件质感与 LibTV 的创作工作台信息架构，但代码、交互和执行引擎均为独立实现。
 ![NovaFlow Studio 工作流编辑器](docs/studio.png)
 
-<p align="center"><a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/login.png">登录页</a></p>
+<p align="center"><a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
 
 ## 核心能力
 
@@ -16,6 +16,10 @@
 - **媒体处理**：ffmpeg 视频拼接、抽帧、缩略图；支持视频 Range 播放。
 - **生产基础设施**：AES-256-GCM 密钥加密、HttpOnly 会话、Docker Compose、健康检查、持久卷、CI。
 - **完整资产管理**：上传、浏览、预览、下载、删除参考图与生成结果。
+- **多用户与权限**：用户名注册、登录、账号启停、管理员/普通用户角色、数据归属隔离。
+- **Token 统计与配额**：优先读取模型 API 返回的 Token；未返回时透明估算，并支持账号配额。
+- **管理员后台**：实时队列、全局生成历史、Token 排行、用户管理和 GitHub 风格活跃度热力图。
+- **个人账户页**：资料维护、密码修改、Token 用量、配额进度和最近生成记录。
 
 ## 技术栈
 
@@ -39,7 +43,7 @@ docker compose up -d --build
 
 `pnpm run setup` 会生成 `.env`，创建随机数据库密码、会话密钥、视频密钥加密密钥和管理员密码，并只在终端打印一次登录凭据。
 
-打开 `http://localhost:3000`，使用生成的管理员账号登录。
+打开 `http://localhost:3000`，使用管理员用户名 `admin`（或 `ADMIN_EMAIL`）和生成的密码登录。注册页支持用户名 + 密码创建普通用户。
 
 ### 重要：公网地址
 
@@ -56,6 +60,19 @@ docker compose up -d --force-recreate web worker
 ```
 
 本地 `http://localhost:3000` 只能用于文生视频或提供公网图片 URL 的场景。
+
+## 账号、Token 与管理员后台
+
+| 能力 | 说明 |
+| --- | --- |
+| 注册 | 用户名 + 密码，默认自动登录；可通过 `ALLOW_REGISTRATION=false` 关闭 |
+| 角色 | `admin` 管理全局；`user` 仅访问自己的工作流、运行和资产 |
+| Token | `provider` 表示模型 API 返回；`estimated` 表示按中英文长度透明估算 |
+| 配额 | 管理员可为用户设置 `token_limit`，`0` 表示不限；耗尽后阻止新任务 |
+| 用户管理 | 创建账号、调整角色、启用/停用、重置密码和 Token 配额 |
+| 活跃热力图 | 管理员后台按天展示最近 365 天生成次数和 Token 消耗 |
+
+注册用户默认使用 `DEFAULT_TOKEN_LIMIT` 作为初始配额。管理员在 `/admin` 监控实时队列、生成历史与用户排行，在 `/admin/users` 管理账号；普通用户在 `/account` 查看自己的资料与用量。
 
 ## 连接模型
 
@@ -152,7 +169,7 @@ pnpm build
 - 为 `/data` 使用独立磁盘或对象存储挂载；定期备份 PostgreSQL 与媒体目录。
 - 单实例默认支持多 Worker 并发，依靠 PostgreSQL `FOR UPDATE SKIP LOCKED` 安全抢占任务。
 - 不要把 `.env`、数据库备份或媒体目录提交到 Git。
-- 如需多租户、对象存储或 OIDC 登录，可在现有 `users`/`assets` 抽象上扩展。
+- 如需对象存储或 OIDC/企业 SSO，可在现有 `users`、`assets` 和会话层上继续扩展。
 
 详见 [部署文档](docs/deployment.md) 与 [安全说明](SECURITY.md)。
 

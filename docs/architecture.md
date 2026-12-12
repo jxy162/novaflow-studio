@@ -23,7 +23,14 @@ Web 与 Worker 使用同一镜像，不同 command。
 
 ### users
 
-单工作空间管理员账号。密码使用 bcrypt，12 rounds。
+支持多用户。密码使用 bcrypt，12 rounds。
+
+- `username`: 唯一登录名；
+- `email`: 可选；
+- `role`: `admin | user`；
+- `is_active`: 停用后已有会话立即失效；
+- `token_limit`: 0 表示不限量；
+- `last_login_at`: 最近登录时间。
 
 ### providers
 
@@ -46,7 +53,7 @@ Web 与 Worker 使用同一镜像，不同 command。
 
 ### runs
 
-任务状态：`queued → running → succeeded | failed | cancelled`。
+任务状态：`queued → running → succeeded | failed | cancelled`。每条任务通过 `created_by` 归属用户，并记录 `prompt_tokens`、`completion_tokens`、`total_tokens` 与 `token_source`。
 
 Worker 使用以下事务抢占任务：
 
@@ -64,7 +71,7 @@ LIMIT 1;
 
 ### assets
 
-媒体元数据与存储相对路径。文件本身存放在共享卷，数据库只保存引用。
+媒体元数据与存储相对路径。通过 `owner_id` 归属用户；文件本身存放在共享卷，数据库只保存引用。受保护文件路由会校验会话与所有权，模型服务使用的是带 HMAC 和过期时间的公共签名 URL。
 
 ## 执行流程
 
@@ -102,6 +109,6 @@ LIMIT 1;
 
 ## 为什么不用 Redis
 
-本项目的目标之一是轻量部署。PostgreSQL 已具备事务、索引与 `SKIP LOCKED`，足以承担单工作空间的任务队列。这样可以少一个基础设施组件，并让运行记录与队列状态天然一致。
+本项目的目标之一是轻量部署。PostgreSQL 已具备事务、索引与 `SKIP LOCKED`，足以承担当前规模的多用户任务队列。这样可以少一个基础设施组件，并让运行记录与队列状态天然一致。
 
 若未来需要优先级、延迟任务、死信队列或极高吞吐，可在 Provider/Worker 边界替换为 BullMQ + Redis，而不影响工作流图与 UI。

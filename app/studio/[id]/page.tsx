@@ -10,7 +10,7 @@ export const metadata = { title: "节点编辑器" };
 export const dynamic = "force-dynamic";
 
 export default async function StudioPage({ params }: { params: Promise<{ id: string }> }) {
-  await requirePageUser();
+  const user = await requirePageUser();
   const { id } = await params;
   const workflowResult = await query<{
     id: string;
@@ -19,7 +19,10 @@ export default async function StudioPage({ params }: { params: Promise<{ id: str
     graph: unknown;
     version: number;
     updated_at: string;
-  }>("SELECT id, name, description, graph, version, updated_at FROM workflows WHERE id = $1", [id]);
+  }>(
+    "SELECT id, name, description, graph, version, updated_at FROM workflows WHERE id = $1 AND created_by = $2",
+    [id, user.id]
+  );
   if (!workflowResult.rowCount) notFound();
   const workflow = workflowResult.rows[0];
   const [providerResult, assetResult] = await Promise.all([
@@ -27,7 +30,10 @@ export default async function StudioPage({ params }: { params: Promise<{ id: str
       `SELECT id, name, kind, base_url, config, secret_ciphertext, created_at, updated_at
          FROM providers ORDER BY created_at ASC`
     ),
-    query<AssetRecord>("SELECT * FROM assets ORDER BY created_at DESC LIMIT 200")
+    query<AssetRecord>(
+      "SELECT * FROM assets WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 200",
+      [user.id]
+    )
   ]);
   const providers: ProviderPublic[] = providerResult.rows.map((row) => ({
     id: row.id,

@@ -36,6 +36,7 @@ type RunRow = {
   status: string;
   progress: number;
   created_at: string;
+  total_tokens: string | number;
 };
 
 type AssetRow = {
@@ -50,33 +51,40 @@ type AssetRow = {
 export default async function DashboardPage() {
   const user = await requirePageUser();
   const [counts, workflows, runs, providers, assets, completed] = await Promise.all([
-    query<{ workflows: number; runs: number; assets: number; providers: number }>(
+    query<{ workflows: number; runs: number; assets: number; providers: number; tokens: string }>(
       `SELECT
-        (SELECT count(*)::int FROM workflows) AS workflows,
-        (SELECT count(*)::int FROM runs) AS runs,
-        (SELECT count(*)::int FROM assets) AS assets,
-        (SELECT count(*)::int FROM providers) AS providers`
+        (SELECT count(*)::int FROM workflows WHERE created_by = $1) AS workflows,
+        (SELECT count(*)::int FROM runs WHERE created_by = $1) AS runs,
+        (SELECT count(*)::int FROM assets WHERE owner_id = $1) AS assets,
+        (SELECT count(*)::int FROM providers) AS providers,
+        (SELECT COALESCE(sum(total_tokens), 0)::text FROM runs WHERE created_by = $1) AS tokens`,
+      [user.id]
     ),
     query<WorkflowRow>(
       `SELECT w.id, w.name, w.description, w.updated_at,
-              (SELECT count(*)::int FROM runs r WHERE r.workflow_id = w.id) AS run_count,
-              (SELECT max(r.created_at) FROM runs r WHERE r.workflow_id = w.id) AS last_run_at
+              (SELECT count(*)::int FROM runs r WHERE r.workflow_id = w.id AND r.created_by = $1) AS run_count,
+              (SELECT max(r.created_at) FROM runs r WHERE r.workflow_id = w.id AND r.created_by = $1) AS last_run_at
          FROM workflows w
+        WHERE w.created_by = $1
         ORDER BY w.updated_at DESC
-        LIMIT 6`
+        LIMIT 6`,
+      [user.id]
     ),
     query<RunRow>(
-      `SELECT id, workflow_id, workflow_name, status, progress, created_at
-         FROM runs ORDER BY created_at DESC LIMIT 8`
+      `SELECT id, workflow_id, workflow_name, status, progress, created_at, total_tokens
+         FROM runs WHERE created_by = $1 ORDER BY created_at DESC LIMIT 8`,
+      [user.id]
     ),
     query<{ count: number }>("SELECT count(*)::int AS count FROM providers"),
     query<AssetRow>(
       `SELECT id, name, kind, thumbnail_path, storage_path, created_at
-         FROM assets WHERE kind = 'video' ORDER BY created_at DESC LIMIT 4`
+         FROM assets WHERE owner_id = $1 AND kind = 'video' ORDER BY created_at DESC LIMIT 4`,
+      [user.id]
     ),
     query<{ succeeded: number; total: number }>(
       `SELECT count(*) FILTER (WHERE status = 'succeeded')::int AS succeeded, count(*)::int AS total
-         FROM runs WHERE status IN ('succeeded','failed','cancelled')`
+         FROM runs WHERE created_by = $1 AND status IN ('succeeded','failed','cancelled')`,
+      [user.id]
     )
   ]);
   const stats = counts.rows[0];
@@ -119,20 +127,25 @@ export default async function DashboardPage() {
               添加 fal、Replicate、Runway API Key，或配置任意兼容 HTTP 轮询协议的自定义服务。
             </p>
           </div>
-          <Button asChild variant="secondary" size="sm">
-            <Link href="/settings/providers">
-              配置模型服务
-              <ArrowRight className="size-3.5" />
-            </Link>
-          </Button>
+          {user.role === "admin" ? (
+            <Button asChild variant="secondary" size="sm">
+              <Link href="/settings/providers">
+                配置模型服务
+                <ArrowRight className="size-3.5" />
+              </Link>
+            </Button>
+          ) : (
+            <span className="text-[11px] text-[var(--subtle)]">请联系管理员配置模型服务</span>
+          )}
         </div>
       ) : null}
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         {[
           { label: "工作流", value: stats?.workflows || 0, icon: FolderKanban, note: "已保存项目" },
           { label: "运行任务", value: stats?.runs || 0, icon: Clapperboard, note: "累计生成任务" },
           { label: "媒体资产", value: stats?.assets || 0, icon: Images, note: "图片与视频" },
+          { label: "Token 用量", value: Number(stats?.tokens || 0).toLocaleString("zh-CN"), icon: Sparkles, note: "累计模型 Token" },
           { label: "成功率", value: `${successRate}%`, icon: Sparkles, note: "已完成任务" }
         ].map((item, index) => (
           <div key={item.label} className="panel animate-slide-up rounded-2xl p-4" style={{ animationDelay: `${index * 45}ms` }}>
@@ -231,6 +244,8 @@ export default async function DashboardPage() {
                       <div className="mt-1 flex items-center gap-2 text-[10px] text-[var(--subtle)]">
                         <Clock3 className="size-2.5" />
                         {runTime(run.created_at)}
+                        <span>·</span>
+                        <span>{Number(run.total_tokens || 0).toLocaleString("zh-CN")} tokens</span>
                       </div>
                     </div>
                     <Badge className={statusClass(run.status)}>{statusLabel(run.status)}</Badge>

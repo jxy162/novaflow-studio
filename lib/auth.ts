@@ -6,10 +6,14 @@ import { env } from "./env";
 
 const COOKIE_NAME = "novaflow_session";
 
+export type UserRole = "admin" | "user";
+
 export type SessionUser = {
   id: string;
-  email: string;
+  username: string;
+  email: string | null;
   name: string;
+  role: UserRole;
 };
 
 function secretKey() {
@@ -17,7 +21,12 @@ function secretKey() {
 }
 
 export async function createSession(user: SessionUser) {
-  const token = await new SignJWT({ email: user.email, name: user.name })
+  const token = await new SignJWT({
+    username: user.username,
+    email: user.email,
+    name: user.name,
+    role: user.role
+  })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(user.id)
     .setIssuedAt()
@@ -45,8 +54,14 @@ export async function getCurrentUser(): Promise<SessionUser | null> {
   try {
     const { payload } = await jwtVerify(token, secretKey(), { algorithms: ["HS256"] });
     if (!payload.sub) return null;
-    const result = await query<{ id: string; email: string; name: string }>(
-      "SELECT id, email, name FROM users WHERE id = $1",
+    const result = await query<{
+      id: string;
+      username: string;
+      email: string | null;
+      name: string;
+      role: UserRole;
+    }>(
+      "SELECT id, username, email, name, role FROM users WHERE id = $1 AND is_active = true",
       [payload.sub]
     );
     return result.rows[0] ?? null;
@@ -61,3 +76,8 @@ export async function requirePageUser() {
   return user;
 }
 
+export async function requireAdminPage() {
+  const user = await requirePageUser();
+  if (user.role !== "admin") redirect("/");
+  return user;
+}

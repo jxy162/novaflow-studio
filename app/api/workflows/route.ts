@@ -8,13 +8,15 @@ export const runtime = "nodejs";
 
 export async function GET() {
   try {
-    await apiUser();
+    const user = await apiUser();
     const result = await query(
       `SELECT w.*,
               (SELECT count(*) FROM runs r WHERE r.workflow_id = w.id)::int AS run_count,
               (SELECT max(r.created_at) FROM runs r WHERE r.workflow_id = w.id) AS last_run_at
          FROM workflows w
-        ORDER BY w.updated_at DESC`
+        WHERE w.created_by = $1
+        ORDER BY w.updated_at DESC`,
+      [user.id]
     );
     return NextResponse.json({ workflows: result.rows });
   } catch (error) {

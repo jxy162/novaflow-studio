@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   let relativePath: string | null = null;
   try {
     assertMutationOrigin(request);
-    await apiUser();
+    const user = await apiUser();
     const form = await request.formData();
     const value = form.get("file");
     if (!value || typeof (value as File).arrayBuffer !== "function") {
@@ -86,7 +86,8 @@ export async function POST(request: Request) {
       height,
       durationSeconds,
       source: "upload",
-      thumbnailPath
+      thumbnailPath,
+      ownerId: user.id
     });
     relativePath = null;
     return NextResponse.json({ asset: serializeAsset(asset) }, { status: 201 });

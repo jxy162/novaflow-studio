@@ -38,7 +38,8 @@ const server = createServer(async (request, response) => {
         JSON.stringify({
           data: {
             status: "succeeded",
-            output: { video_url: `http://${request.headers.host}/video.mp4` }
+            output: { video_url: `http://${request.headers.host}/video.mp4` },
+            usage: { prompt_tokens: 12, completion_tokens: 24, total_tokens: 36 }
           }
         })
       );

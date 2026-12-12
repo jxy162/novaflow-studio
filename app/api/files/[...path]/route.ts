@@ -1,4 +1,5 @@
 ﻿import { Readable } from "node:stream";
+import { assertStorageAccess } from "@/lib/api-auth";
 import { apiUser, jsonError } from "@/lib/http";
 import { fileStats, nodeReadStream } from "@/lib/media";
 
@@ -26,9 +27,10 @@ function contentType(path: string) {
 
 export async function GET(request: Request, context: Context) {
   try {
-    await apiUser();
+    const user = await apiUser();
     const segments = (await context.params).path;
     const relativePath = segments.join("/");
+    await assertStorageAccess(relativePath, user);
     const info = await fileStats(relativePath);
     const total = info.size;
     const range = request.headers.get("range");

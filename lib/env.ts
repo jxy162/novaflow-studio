@@ -6,7 +6,14 @@ const EnvSchema = z.object({
   AUTH_SECRET: z.string().min(32),
   APP_ENCRYPTION_KEY: z.string().min(1),
   ADMIN_EMAIL: z.string().email().optional(),
+  ADMIN_USERNAME: z.string().min(3).max(32).optional(),
   ADMIN_PASSWORD: z.string().optional(),
+  ALLOW_REGISTRATION: z
+    .string()
+    .optional()
+    .default("true")
+    .transform((value) => value === "true"),
+  DEFAULT_TOKEN_LIMIT: z.coerce.number().int().min(0).default(0),
   PUBLIC_APP_URL: z.string().url().default("http://localhost:3000"),
   STORAGE_DIR: z.string().default("./data"),
   WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),

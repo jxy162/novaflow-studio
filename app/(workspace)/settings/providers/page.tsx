@@ -1,5 +1,5 @@
 ﻿import { query } from "@/lib/db";
-import { requirePageUser } from "@/lib/auth";
+import { requireAdminPage } from "@/lib/auth";
 import { ProvidersClient } from "./providers-client";
 import type { ProviderPublic } from "@/lib/types";
 
@@ -7,7 +7,7 @@ export const metadata = { title: "模型服务" };
 export const dynamic = "force-dynamic";
 
 export default async function ProvidersPage() {
-  await requirePageUser();
+  await requireAdminPage();
   const result = await query(
     `SELECT id, name, kind, base_url, config, secret_ciphertext, created_at, updated_at
        FROM providers ORDER BY created_at ASC`

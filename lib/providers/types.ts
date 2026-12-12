@@ -15,6 +15,7 @@ export type GenerationResult = {
   urls: string[];
   raw: unknown;
   requestId?: string;
+  usage?: import("../token-usage").TokenUsage;
 };
 
 export type ProviderRow = {

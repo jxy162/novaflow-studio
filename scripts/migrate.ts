@@ -44,26 +44,36 @@ async function main() {
     const email = (process.env.ADMIN_EMAIL || "").trim().toLowerCase();
     const password = process.env.ADMIN_PASSWORD || "";
     const name = process.env.ADMIN_NAME || "Studio Admin";
+    const username = (
+      process.env.ADMIN_USERNAME ||
+      email.split("@")[0] ||
+      "admin"
+    ).trim().toLowerCase();
     if (email && password) {
       if (password.length < 10) throw new Error("ADMIN_PASSWORD must be at least 10 characters");
       const existing = await client.query<{ id: string; password_hash: string }>(
-        "SELECT id, password_hash FROM users WHERE email = $1",
-        [email]
+        "SELECT id, password_hash FROM users WHERE lower(email) = $1 OR lower(username) = $2 ORDER BY created_at LIMIT 1",
+        [email, username]
       );
       if (!existing.rowCount) {
         const hash = await bcrypt.hash(password, 12);
         await client.query(
-          "INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3)",
-          [email, name, hash]
+          "INSERT INTO users (email, username, name, password_hash, role, is_active) VALUES ($1, $2, $3, $4, 'admin', true)",
+          [email, username, name, hash]
         );
-        console.log(`[migrate] created admin ${email}`);
-      } else if (!(await bcrypt.compare(password, existing.rows[0].password_hash))) {
-        const hash = await bcrypt.hash(password, 12);
+        console.log(`[migrate] created admin ${username} <${email}>`);
+      } else {
+        const passwordMatches = await bcrypt.compare(password, existing.rows[0].password_hash);
+        const hash = passwordMatches ? existing.rows[0].password_hash : await bcrypt.hash(password, 12);
         await client.query(
-          "UPDATE users SET name = $2, password_hash = $3, updated_at = now() WHERE id = $1",
-          [existing.rows[0].id, name, hash]
+          "UPDATE users SET email = $2, username = $3, name = $4, role = 'admin', is_active = true, password_hash = $5, updated_at = now() WHERE id = $1",
+          [existing.rows[0].id, email, username, name, hash]
         );
-        console.log(`[migrate] rotated admin password for ${email}`);
+        console.log(
+          passwordMatches
+            ? `[migrate] admin ready: ${username}`
+            : `[migrate] admin ready and password rotated: ${username}`
+        );
       }
     } else {
       console.warn("[migrate] ADMIN_EMAIL / ADMIN_PASSWORD not set; no admin was created");

@@ -84,6 +84,10 @@ const CONFIG_TEMPLATES: Record<ProviderKind, Record<string, unknown>> = {
     successValues: ["succeeded", "completed"],
     failureValues: ["failed", "error", "cancelled"],
     resultUrlPath: "data.output.video_url",
+    usagePath: "data.usage",
+    promptTokensPath: "prompt_tokens",
+    completionTokensPath: "completion_tokens",
+    totalTokensPath: "total_tokens",
     pollIntervalSeconds: 3,
     timeoutSeconds: 1800
   }
@@ -312,6 +316,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
               <code className="ml-1 rounded bg-white/[0.06] px-1 font-mono text-[10px]">{`{{imageUrl}}`}</code>、
               <code className="ml-1 rounded bg-white/[0.06] px-1 font-mono text-[10px]">{`{{model}}`}</code>、
               <code className="ml-1 rounded bg-white/[0.06] px-1 font-mono text-[10px]">{`{{duration}}`}</code> 等变量。
+              可通过 <code className="rounded bg-white/[0.06] px-1 font-mono text-[10px]">usagePath</code> 提取模型返回的 Token 用量。
             </p>
             <Button variant="secondary" size="sm" className="mt-4" onClick={() => void copySample()}>
               <Copy className="size-3.5" /> 复制配置模板

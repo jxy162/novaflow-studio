@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CircleDashed,
   Clock3,
+  Coins,
   Download,
   ExternalLink,
   Film,
@@ -35,6 +36,10 @@ export type Run = {
   created_at: string;
   started_at: string | null;
   finished_at: string | null;
+  total_tokens: string | number;
+  prompt_tokens: string | number;
+  completion_tokens: string | number;
+  token_source: string;
   asset_count?: number;
 };
 
@@ -212,6 +217,8 @@ export function RunsClient({ initialRuns, initialRunId }: { initialRuns: Run[]; 
                       <span>{run.id.slice(0, 8)}</span>
                       <span>·</span>
                       <span>{runTime(run.created_at)}</span>
+                      <span>·</span>
+                      <span>{Number(run.total_tokens || 0).toLocaleString("zh-CN")} tokens</span>
                     </div>
                     {run.status === "running" ? (
                       <div className="mt-2 h-0.5 w-full max-w-xs overflow-hidden rounded-full bg-white/[0.06]">
@@ -275,6 +282,10 @@ export function RunsClient({ initialRuns, initialRunId }: { initialRuns: Run[]; 
                       {statusIcon(detail.run.status)}
                       {statusLabel(detail.run.status)}
                     </Badge>
+                    <Badge className="badge-neutral">
+                      <Coins className="size-2.5" />
+                      {Number(detail.run.total_tokens || 0).toLocaleString("zh-CN")} tokens
+                    </Badge>
                   </div>
                   <DialogDescription className="font-mono text-[10px]">{detail.run.id}</DialogDescription>
                 </div>
@@ -337,7 +348,7 @@ export function RunsClient({ initialRuns, initialRunId }: { initialRuns: Run[]; 
                     </div>
                   ) : null}
 
-                  <div className="mt-6 grid grid-cols-2 gap-3 text-[10px]">
+                  <div className="mt-6 grid grid-cols-2 gap-3 text-[10px] sm:grid-cols-3">
                     <div className="rounded-xl border border-white/[0.065] bg-white/[0.018] p-3">
                       <div className="text-[var(--subtle)]">创建时间</div>
                       <div className="mt-1 text-[var(--muted-strong)]">{formatDate(detail.run.created_at, true)}</div>
@@ -348,6 +359,15 @@ export function RunsClient({ initialRuns, initialRunId }: { initialRuns: Run[]; 
                         {detail.run.started_at
                           ? `${Math.max(1, Math.round((new Date(detail.run.finished_at || Date.now()).getTime() - new Date(detail.run.started_at).getTime()) / 1000))} 秒`
                           : "尚未开始"}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border border-white/[0.065] bg-white/[0.018] p-3">
+                      <div className="text-[var(--subtle)]">Token 用量</div>
+                      <div className="mt-1 text-[var(--muted-strong)]">
+                        {Number(detail.run.total_tokens || 0).toLocaleString("zh-CN")}
+                        <span className="ml-1 text-[8px] text-[var(--subtle)]">
+                          {detail.run.token_source === "provider" ? "API 返回" : detail.run.token_source === "estimated" ? "估算" : ""}
+                        </span>
                       </div>
                     </div>
                   </div>

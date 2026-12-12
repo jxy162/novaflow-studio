@@ -1,5 +1,6 @@
 ﻿import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
 import { applyFieldMap, type FieldMap, type GenerationRequest, type GenerationResult, type ProviderRow } from "./types";
+import { extractProviderUsage } from "../token-usage";
 
 export async function generateReplicate(
   provider: ProviderRow,
@@ -80,5 +81,5 @@ export async function generateReplicate(
           ? [prediction.output]
           : collectMediaUrls(prediction.output);
   if (!urls.length) throw new Error("Replicate completed without a downloadable video URL");
-  return { urls, raw: prediction, requestId };
+  return { urls, raw: prediction, requestId, usage: extractProviderUsage(prediction, config) ?? undefined };
 }
