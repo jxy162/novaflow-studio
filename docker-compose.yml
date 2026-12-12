@@ -1,0 +1,83 @@
+name: novaflow
+
+x-app: &app
+  image: novaflow-studio:local
+  build:
+    context: .
+    dockerfile: Dockerfile
+  env_file:
+    - .env
+  restart: unless-stopped
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-novaflow}
+      POSTGRES_USER: ${POSTGRES_USER:-novaflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run pnpm setup first}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-novaflow} -d ${POSTGRES_DB:-novaflow}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [novaflow]
+
+  migrate:
+    <<: *app
+    restart: "no"
+    command: ["node", "dist/scripts/migrate.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [novaflow]
+
+  web:
+    <<: *app
+    command: ["node", "server.js"]
+    ports:
+      - "${APP_PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - media-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/api/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    networks: [novaflow]
+
+  worker:
+    <<: *app
+    command: ["node", "dist/worker/index.js"]
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - media-data:/data
+    stop_grace_period: 120s
+    healthcheck:
+      test: ["CMD-SHELL", "test $(( $(date +%s) - $(stat -c %Y /tmp/novaflow-worker.heartbeat) )) -lt 30"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 5
+    networks: [novaflow]
+
+volumes:
+  postgres-data:
+  media-data:
+
+networks:
+  novaflow:
+    driver: bridge

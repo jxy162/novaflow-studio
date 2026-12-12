@@ -1,0 +1,16 @@
+﻿node_modules
+.next
+dist
+.env
+.env.*
+!.env.example
+data
+coverage
+*.log
+libtv.html
+.DS_Store
+Thumbs.db
+
+AGENTS.md
+
+*.tsbuildinfo

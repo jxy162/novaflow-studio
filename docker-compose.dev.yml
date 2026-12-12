@@ -1,0 +1,12 @@
+﻿services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: novaflow
+      POSTGRES_USER: novaflow
+      POSTGRES_PASSWORD: change-me
+  web:
+    build: .
+    env_file: .env
+    ports: ["3000:3000"]
+    depends_on: [db]

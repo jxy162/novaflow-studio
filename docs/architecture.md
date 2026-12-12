@@ -1,0 +1,107 @@
+﻿# 架构设计
+
+## 总览
+
+NovaFlow 采用单仓双进程结构：
+
+- `web`：Next.js 提供页面与 REST API。
+- `worker`：独立 Node 进程消费 PostgreSQL 任务队列，调用外部模型并处理媒体。
+- `db`：PostgreSQL 保存工作流、运行记录、事件、资产元数据和队列状态。
+- `media-data`：共享持久卷，保存上传文件、生成视频与缩略图。
+
+```text
+Next.js Web ── SQL ── PostgreSQL ── SQL ── Worker
+     │                    │                 │
+     │                    └── SKIP LOCKED ──┤
+     │                                      ├── Provider APIs
+     └──────── media volume ────────────────┴── ffmpeg/ffprobe
+```
+
+Web 与 Worker 使用同一镜像，不同 command。
+
+## 数据模型
+
+### users
+
+单工作空间管理员账号。密码使用 bcrypt，12 rounds。
+
+### providers
+
+- `kind`: `fal | replicate | runway | custom`
+- `config`: 非敏感配置，如默认模型、字段映射、轮询参数
+- `secret_ciphertext`: AES-256-GCM 加密后的 API Key
+
+### workflows
+
+工作流以 JSONB 保存：
+
+```json
+{
+  "nodes": [{ "id": "video-1", "type": "video", "position": {}, "data": { "label": "", "config": {} } }],
+  "edges": [{ "id": "e1", "source": "prompt-1", "target": "video-1", "targetHandle": "prompt" }]
+}
+```
+
+`version` 用于乐观锁，避免两个浏览器窗口互相覆盖。
+
+### runs
+
+任务状态：`queued → running → succeeded | failed | cancelled`。
+
+Worker 使用以下事务抢占任务：
+
+```sql
+SELECT id FROM runs
+WHERE status = 'queued' AND cancel_requested = false
+ORDER BY created_at
+FOR UPDATE SKIP LOCKED
+LIMIT 1;
+```
+
+### run_events
+
+追加式日志，用于 UI 的 SSE 实时日志和故障排查。
+
+### assets
+
+媒体元数据与存储相对路径。文件本身存放在共享卷，数据库只保存引用。
+
+## 执行流程
+
+1. 前端保存图并 `POST /api/workflows/:id/runs`。
+2. 创建 `runs` 行，页面订阅 `/api/runs/:id/events`。
+3. Worker 抢占任务，读取工作流图。
+4. Zod 验证 DAG，检测重复节点、非法端口、自环和循环。
+5. 从输出节点反向收集依赖，生成拓扑执行顺序。
+6. 逐节点执行：
+   - Prompt：变量替换；
+   - Image：读取资产或校验远程 URL；
+   - Video：调用 Provider 适配器，轮询、下载、探测、缩略图、登记资产；
+   - Stitch：ffmpeg 统一尺寸和帧率后拼接；
+   - Extract Frame：ffmpeg 按时间抽帧；
+   - Output：汇总最终资产。
+7. 更新 `runs.output`，写入成功事件。
+
+## 并发与恢复
+
+- `WORKER_CONCURRENCY` 控制每个 worker 容器内的并发执行槽。
+- 每个槽循环抢占一个任务。
+- 运行中的任务每 10 秒更新 `runs.heartbeat_at`。
+- Worker 启动时会把心跳超过 10 分钟的 `running` 任务重新排队。
+- Web 与 Worker 均可水平扩展，但媒体卷必须是共享存储。
+
+## 安全设计
+
+- 所有页面与 API 默认要求会话。
+- 会话 JWT 使用 HttpOnly、SameSite=Lax Cookie。
+- API Key 仅以 AES-256-GCM 密文落库。
+- 公共媒体 URL 使用 HMAC 签名和 24 小时过期时间。
+- 文件路径经过根目录约束，防止目录穿越。
+- Provider 出站请求默认阻止私网主机，降低 SSRF 风险。
+- 下载大小、上传大小以及任务排队数量均有上限。
+
+## 为什么不用 Redis
+
+本项目的目标之一是轻量部署。PostgreSQL 已具备事务、索引与 `SKIP LOCKED`，足以承担单工作空间的任务队列。这样可以少一个基础设施组件，并让运行记录与队列状态天然一致。
+
+若未来需要优先级、延迟任务、死信队列或极高吞吐，可在 Provider/Worker 边界替换为 BullMQ + Redis，而不影响工作流图与 UI。

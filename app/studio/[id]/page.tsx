@@ -1,0 +1,56 @@
+﻿import { notFound } from "next/navigation";
+import { query } from "@/lib/db";
+import { requirePageUser } from "@/lib/auth";
+import { serializeAsset } from "@/lib/assets";
+import { GraphSchema } from "@/lib/workflow";
+import { StudioClient } from "./studio-client";
+import type { AssetRecord, ProviderPublic } from "@/lib/types";
+
+export const metadata = { title: "节点编辑器" };
+export const dynamic = "force-dynamic";
+
+export default async function StudioPage({ params }: { params: Promise<{ id: string }> }) {
+  await requirePageUser();
+  const { id } = await params;
+  const workflowResult = await query<{
+    id: string;
+    name: string;
+    description: string;
+    graph: unknown;
+    version: number;
+    updated_at: string;
+  }>("SELECT id, name, description, graph, version, updated_at FROM workflows WHERE id = $1", [id]);
+  if (!workflowResult.rowCount) notFound();
+  const workflow = workflowResult.rows[0];
+  const [providerResult, assetResult] = await Promise.all([
+    query(
+      `SELECT id, name, kind, base_url, config, secret_ciphertext, created_at, updated_at
+         FROM providers ORDER BY created_at ASC`
+    ),
+    query<AssetRecord>("SELECT * FROM assets ORDER BY created_at DESC LIMIT 200")
+  ]);
+  const providers: ProviderPublic[] = providerResult.rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    baseUrl: row.base_url,
+    config: row.config,
+    hasSecret: Boolean(row.secret_ciphertext),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }));
+  return (
+    <StudioClient
+      workflow={{
+        id: workflow.id,
+        name: workflow.name,
+        description: workflow.description,
+        graph: GraphSchema.parse(workflow.graph),
+        version: workflow.version,
+        updatedAt: workflow.updated_at
+      }}
+      providers={providers}
+      initialAssets={assetResult.rows.map(serializeAsset)}
+    />
+  );
+}

@@ -1,0 +1,144 @@
+﻿"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter } from "next/navigation";
+import {
+  Boxes,
+  ChevronRight,
+  Clapperboard,
+  FolderKanban,
+  Images,
+  LayoutDashboard,
+  LogOut,
+  Plus,
+  Settings2,
+  Sparkles
+} from "lucide-react";
+import { Logo } from "./logo";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import type { SessionUser } from "@/lib/auth";
+
+const NAV = [
+  { href: "/", label: "概览", icon: LayoutDashboard },
+  { href: "/projects", label: "项目", icon: FolderKanban },
+  { href: "/assets", label: "资产库", icon: Images },
+  { href: "/runs", label: "运行记录", icon: Clapperboard },
+  { href: "/settings/providers", label: "模型服务", icon: Boxes }
+];
+
+export function AppShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
+  const pathname = usePathname();
+  const router = useRouter();
+
+  async function logout() {
+    await fetch("/api/auth/logout", { method: "POST" });
+    router.push("/login");
+    router.refresh();
+  }
+
+  return (
+    <div className="min-h-screen lg:grid lg:grid-cols-[232px_1fr]">
+      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[232px] flex-col border-r border-white/[0.065] bg-[#0b0c0f]/92 backdrop-blur-xl lg:flex">
+        <div className="flex h-[68px] items-center px-5">
+          <Logo />
+        </div>
+        <div className="px-3">
+          <Button asChild size="sm" className="mb-5 w-full justify-between">
+            <Link href="/projects?create=1">
+              <span className="inline-flex items-center gap-2">
+                <Plus className="size-3.5" />
+                新建工作流
+              </span>
+              <span className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono text-[9px] text-black/55">N</span>
+            </Link>
+          </Button>
+        </div>
+        <nav className="flex-1 space-y-1 px-3">
+          <div className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--subtle)]">
+            Workspace
+          </div>
+          {NAV.map((item) => {
+            const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={cn(
+                  "group flex h-9 items-center gap-2.5 rounded-lg px-2.5 text-[13px] text-[var(--muted)] transition",
+                  active
+                    ? "bg-white/[0.07] text-[var(--text)] shadow-[inset_0_1px_0_rgba(255,255,255,.04)]"
+                    : "hover:bg-white/[0.035] hover:text-[var(--text)]"
+                )}
+              >
+                <item.icon className={cn("size-4", active ? "text-[var(--accent)]" : "text-[var(--subtle)]")} />
+                {item.label}
+                {active ? <ChevronRight className="ml-auto size-3 text-[var(--subtle)]" /> : null}
+              </Link>
+            );
+          })}
+        </nav>
+        <div className="p-3">
+          <div className="mb-3 rounded-xl border border-white/[0.065] bg-white/[0.025] p-3">
+            <div className="flex items-center gap-2 text-[11px] font-medium text-[var(--muted-strong)]">
+              <Sparkles className="size-3.5 text-[var(--accent)]" />
+              Worker 已就绪
+              <span className="ml-auto size-1.5 rounded-full bg-[var(--success)] shadow-[0_0_8px_var(--success)]" />
+            </div>
+            <p className="mt-1.5 text-[10px] leading-4 text-[var(--subtle)]">
+              模型任务由独立 Worker 异步执行
+            </p>
+          </div>
+          <div className="flex items-center gap-2 rounded-xl px-2 py-2">
+            <div className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[var(--accent)]/80 to-[#5d761e] text-[11px] font-bold text-[#121508]">
+              {user.name.slice(0, 1).toUpperCase()}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-medium">{user.name}</div>
+              <div className="truncate text-[10px] text-[var(--subtle)]">{user.email}</div>
+            </div>
+            <button
+              onClick={logout}
+              className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-white/[0.05] hover:text-white"
+              title="退出登录"
+            >
+              <LogOut className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div className="lg:col-start-2">
+        <header className="sticky top-0 z-30 flex h-[60px] items-center justify-between border-b border-white/[0.065] bg-[#090a0c]/80 px-4 backdrop-blur-xl lg:hidden">
+          <Logo />
+          <Button asChild size="sm">
+            <Link href="/projects?create=1">
+              <Plus className="size-3.5" />
+              新建
+            </Link>
+          </Button>
+        </header>
+        <main className="min-h-screen">{children}</main>
+      </div>
+
+      <nav className="fixed inset-x-0 bottom-0 z-40 flex h-16 items-center justify-around border-t border-white/[0.08] bg-[#0c0d10]/95 px-2 backdrop-blur-xl lg:hidden">
+        {NAV.slice(0, 5).map((item) => {
+          const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={cn(
+                "flex min-w-14 flex-col items-center gap-1 rounded-lg py-1 text-[9px]",
+                active ? "text-[var(--accent)]" : "text-[var(--subtle)]"
+              )}
+            >
+              <item.icon className="size-4.5" />
+              {item.label}
+            </Link>
+          );
+        })}
+      </nav>
+    </div>
+  );
+}
