@@ -48,6 +48,16 @@ export async function destroySession() {
 }
 
 export async function getCurrentUser(): Promise<SessionUser | null> {
+  if (env().NOVAFLOW_DESKTOP) {
+    const desktop = await query<{
+      id: string;
+      username: string;
+      email: string | null;
+      name: string;
+      role: UserRole;
+    }>("SELECT id, username, email, name, role FROM users WHERE role = 'admin' AND is_active = true ORDER BY created_at LIMIT 1");
+    return desktop.rows[0] ?? null;
+  }
   const store = await cookies();
   const token = store.get(COOKIE_NAME)?.value;
   if (!token) return null;

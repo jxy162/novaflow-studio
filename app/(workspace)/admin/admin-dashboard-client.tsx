@@ -9,6 +9,7 @@ import {
   Coins,
   LoaderCircle,
   RefreshCw,
+  Settings2,
   ShieldCheck,
   Timer,
   UserRoundCheck,
@@ -51,7 +52,7 @@ function durationText(seconds: string | number | null | undefined) {
   return `${Math.floor(value / 3600)} 小时 ${Math.floor((value % 3600) / 60)} 分`;
 }
 
-export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Snapshot }) {
+export function AdminDashboardClient({ initialSnapshot, desktopMode = false }: { initialSnapshot: Snapshot; desktopMode?: boolean }) {
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [refreshing, setRefreshing] = useState(false);
   const [historyFilter, setHistoryFilter] = useState("all");
@@ -91,7 +92,7 @@ export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Sna
           <p className="mt-1.5 text-sm text-[var(--muted)]">全局观察任务队列、Token 消耗、用户活跃度与生成历史。</p>
         </div>
         <div className="flex gap-2">
-          <Button asChild variant="secondary"><Link href="/admin/users"><Users className="size-4" /> 用户管理</Link></Button>
+          <Button asChild variant="secondary"><Link href={desktopMode ? "/settings/providers" : "/admin/users"}>{desktopMode ? <Settings2 className="size-4" /> : <Users className="size-4" />} {desktopMode ? "模型配置" : "用户管理"}</Link></Button>
           <Button onClick={() => void refresh(false)} disabled={refreshing}>
             <RefreshCw className={cn("size-4", refreshing && "animate-spin")} /> 刷新
           </Button>
@@ -197,3 +198,4 @@ export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Sna
     </div>
   );
 }
+

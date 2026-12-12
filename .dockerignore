@@ -9,3 +9,6 @@ data
 !.env.example
 *.log
 README.md
+
+release
+desktop/runtime

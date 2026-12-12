@@ -12,6 +12,7 @@ import {
   createVideoThumbnail,
   ensureStorage,
   extensionFor,
+  ffmpegBinary,
   mediaKind,
   probeMedia,
   publicAssetUrl,
@@ -285,7 +286,7 @@ async function stitchVideos(
     output
   );
   try {
-    await execFileAsync("ffmpeg", args, { timeout: 45 * 60_000, maxBuffer: 4 * 1024 * 1024 });
+    await execFileAsync(ffmpegBinary(), args, { timeout: 45 * 60_000, maxBuffer: 4 * 1024 * 1024 });
   } catch (error) {
     await unlink(output).catch(() => undefined);
     const message = error instanceof Error ? error.message : String(error);
@@ -303,7 +304,7 @@ async function extractFrame(run: RunRow, node: WorkflowNode, video: MediaValue):
   const output = safeStoragePath(relative);
   try {
     await execFileAsync(
-      "ffmpeg",
+      ffmpegBinary(),
       ["-y", "-ss", String(timestamp), "-i", video.localPath, "-frames:v", "1", "-q:v", "2", output],
       { timeout: 5 * 60_000, maxBuffer: 2 * 1024 * 1024 }
     );

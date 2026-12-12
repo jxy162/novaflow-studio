@@ -9,6 +9,14 @@ import type { AssetRecord } from "./types";
 
 const execFileAsync = promisify(execFile);
 
+export function ffmpegBinary() {
+  return env().FFMPEG_PATH || "ffmpeg";
+}
+
+export function ffprobeBinary() {
+  return env().FFPROBE_PATH || "ffprobe";
+}
+
 export function storageRoot() {
   return resolve(env().STORAGE_DIR);
 }
@@ -77,7 +85,7 @@ export function publicAssetUrl(asset: Pick<AssetRecord, "id" | "storage_path">) 
 export async function probeMedia(fullPath: string) {
   try {
     const { stdout } = await execFileAsync(
-      "ffprobe",
+      ffprobeBinary(),
       [
         "-v",
         "error",
@@ -110,7 +118,7 @@ export async function createVideoThumbnail(fullPath: string, relativeOutput: str
   const output = safeStoragePath(relativeOutput);
   try {
     await execFileAsync(
-      "ffmpeg",
+      ffmpegBinary(),
       [
         "-y",
         "-ss",

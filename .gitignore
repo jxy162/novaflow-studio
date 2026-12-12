@@ -14,3 +14,8 @@ Thumbs.db
 AGENTS.md
 
 *.tsbuildinfo
+
+release/
+desktop/runtime/
+
+build/icon-[0-9]*.png

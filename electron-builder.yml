@@ -1,0 +1,42 @@
+﻿appId: studio.novaflow.desktop
+productName: NovaFlow Studio
+copyright: Copyright © 2026 NovaFlow
+directories:
+  output: release
+  buildResources: build
+files:
+  - desktop/**/*
+  - "!desktop/runtime/**/*"
+  - package.json
+  - "!node_modules/**/*"
+asar: true
+extraResources:
+  - from: desktop/runtime
+    to: runtime
+  - from: build/icon.ico
+    to: icon.ico
+  - from: build/icon.svg
+    to: icon.svg
+  - from: build/icon.png
+    to: icon.png
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: NovaFlow-Studio-Setup-${version}.${ext}
+nsis:
+  include: build/installer.nsh
+  oneClick: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: NovaFlow Studio
+  uninstallDisplayName: NovaFlow Studio
+  deleteAppDataOnUninstall: false
+npmRebuild: false

@@ -33,6 +33,28 @@
 - ffmpeg / ffprobe
 - Docker Compose
 
+## Windows 桌面版
+
+桌面安装版无需 Docker、Node.js 或 PostgreSQL，安装后可直接运行：
+
+- 不提供注册、登录、用户管理和账户设置。
+- 单机单用户，数据和媒体保存在 `%APPDATA%\NovaFlow Studio`。
+- 保留工作流、模型配置、模型列表拉取、队列监控、生成历史、Token 用量统计。
+- 内置 PostgreSQL、Worker、ffmpeg 与 ffprobe。
+- 安装后创建桌面和开始菜单快捷方式。
+
+开发构建命令：
+
+```powershell
+pnpm install
+pnpm desktop:run
+pnpm desktop:dist
+```
+
+安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.5.6` 的 Windows 安装包约 190 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
+
+> 升级说明：安装器会先关闭正在运行的 NovaFlow Studio。若从早期测试版升级时提示 “Failed to uninstall old application files”，请先手动运行旧版 `Uninstall NovaFlow Studio.exe /S`，再安装新版。早期测试版使用 pnpm 虚拟目录，部分文件路径超过 Windows 260 字符限制，导致 NSIS 无法清理；`v1.5.6` 已改为扁平、自包含的 `node_modules`，正常覆盖升级已实测通过。
+
 ## 快速开始
 
 环境要求：Docker Desktop 或 Docker Engine + Compose、Node.js 22+、pnpm 10+。

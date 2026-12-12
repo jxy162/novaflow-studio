@@ -2,6 +2,7 @@
 import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { requireAdminUser } from "@/lib/api-auth";
+import { env } from "@/lib/env";
 import { query } from "@/lib/db";
 import { assertMutationOrigin, HttpError, jsonError } from "@/lib/http";
 

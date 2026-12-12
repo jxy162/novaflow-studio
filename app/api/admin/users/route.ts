@@ -3,6 +3,7 @@ import { z } from "zod";
 import bcrypt from "bcryptjs";
 import { getAdminUsers } from "@/lib/admin";
 import { requireAdminUser } from "@/lib/api-auth";
+import { env } from "@/lib/env";
 import { query } from "@/lib/db";
 import { assertMutationOrigin, jsonError } from "@/lib/http";
 
@@ -12,6 +13,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   try {
     await requireAdminUser();
+    if (env().NOVAFLOW_DESKTOP) return NextResponse.json({ error: "桌面版不提供用户管理" }, { status: 403 });
     const search = new URL(request.url).searchParams.get("q") || "";
     return NextResponse.json({ users: await getAdminUsers(search) });
   } catch (error) {

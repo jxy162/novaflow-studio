@@ -34,11 +34,13 @@ const ADMIN_NAV = [
   { href: "/settings/providers", label: "模型配置", icon: Boxes }
 ];
 
-export function AppShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {
+export function AppShell({ user, children, desktopMode = false }: { user: SessionUser; children: React.ReactNode; desktopMode?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
-  const mobileNav =
-    user.role === "admin"
+  const activeAdminNav = desktopMode ? ADMIN_NAV.filter((item) => item.href !== "/admin/users") : ADMIN_NAV;
+  const mobileNav = desktopMode
+    ? [...WORKSPACE_NAV, { href: "/admin", label: "监控", icon: ShieldCheck }]
+    : user.role === "admin"
       ? [...WORKSPACE_NAV, ADMIN_NAV[0]]
       : [...WORKSPACE_NAV, { href: "/account", label: "账户", icon: UserRound }];
 
@@ -95,13 +97,17 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
               <div className="mb-2 mt-5 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--subtle)]">
                 Administration
               </div>
-              {ADMIN_NAV.map(navLink)}
+              {activeAdminNav.map(navLink)}
             </>
           ) : null}
-          <div className="mb-2 mt-5 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--subtle)]">
-            Account
-          </div>
-          {navLink({ href: "/account", label: "账户设置", icon: UserRound })}
+          {!desktopMode ? (
+            <>
+              <div className="mb-2 mt-5 px-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-[var(--subtle)]">
+                Account
+              </div>
+              {navLink({ href: "/account", label: "账户设置", icon: UserRound })}
+            </>
+          ) : null}
         </nav>
         <div className="p-3">
           <div className="mb-3 rounded-xl border border-white/[0.065] bg-white/[0.025] p-3">
@@ -115,25 +121,27 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
             </p>
           </div>
           <div className="flex items-center gap-2 rounded-xl px-2 py-2">
-            <Link href="/account" className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[var(--accent)]/80 to-[#5d761e] text-[11px] font-bold text-[#121508]">
+            <Link href={desktopMode ? "/" : "/account"} className="grid size-8 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[var(--accent)]/80 to-[#5d761e] text-[11px] font-bold text-[#121508]">
               {user.username.slice(0, 1).toUpperCase()}
             </Link>
-            <Link href="/account" className="min-w-0 flex-1">
+            <Link href={desktopMode ? "/" : "/account"} className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-xs font-medium">{user.username}</span>
-                {user.role === "admin" ? (
-                  <span className="rounded bg-[var(--accent)]/[0.08] px-1 py-0.5 text-[8px] uppercase tracking-[0.08em] text-[var(--accent)]">Admin</span>
-                ) : null}
+                <span className="rounded bg-[var(--accent)]/[0.08] px-1 py-0.5 text-[8px] uppercase tracking-[0.08em] text-[var(--accent)]">
+                  {desktopMode ? "Desktop" : user.role === "admin" ? "Admin" : "User"}
+                </span>
               </div>
-              <div className="truncate text-[10px] text-[var(--subtle)]">{user.email || "本地账号"}</div>
+              <div className="truncate text-[10px] text-[var(--subtle)]">{desktopMode ? "本地工作区" : user.email || "本地账号"}</div>
             </Link>
-            <button
-              onClick={logout}
-              className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-white/[0.05] hover:text-white"
-              title="退出登录"
-            >
-              <LogOut className="size-3.5" />
-            </button>
+            {!desktopMode ? (
+              <button
+                onClick={logout}
+                className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-white/[0.05] hover:text-white"
+                title="退出登录"
+              >
+                <LogOut className="size-3.5" />
+              </button>
+            ) : null}
           </div>
         </div>
       </aside>

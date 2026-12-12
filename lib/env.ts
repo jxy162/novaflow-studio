@@ -2,6 +2,13 @@
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  NOVAFLOW_DESKTOP: z
+    .string()
+    .optional()
+    .default("false")
+    .transform((value) => value === "true"),
+  FFMPEG_PATH: z.string().optional(),
+  FFPROBE_PATH: z.string().optional(),
   DATABASE_URL: z.string().min(1),
   AUTH_SECRET: z.string().min(32),
   APP_ENCRYPTION_KEY: z.string().min(1),

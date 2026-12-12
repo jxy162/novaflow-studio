@@ -1,11 +1,14 @@
 ﻿import { query } from "@/lib/db";
+import { redirect } from "next/navigation";
 import { requirePageUser } from "@/lib/auth";
+import { env } from "@/lib/env";
 import { AccountClient } from "./account-client";
 
 export const metadata = { title: "账户设置" };
 export const dynamic = "force-dynamic";
 
 export default async function AccountPage() {
+  if (env().NOVAFLOW_DESKTOP) redirect("/");
   const user = await requirePageUser();
   const [summary, runs] = await Promise.all([
     query<{
