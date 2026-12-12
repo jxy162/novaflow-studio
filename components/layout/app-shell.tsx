@@ -75,13 +75,13 @@ export function AppShell({ user, children }: { user: SessionUser; children: Reac
           <Logo />
         </div>
         <div className="px-3">
-          <Button asChild size="sm" className="mb-5 w-full justify-between">
+          <Button asChild size="sm" className="mb-5 w-full justify-between !text-[#101304] hover:!text-[#101304]">
             <Link href="/projects?create=1">
               <span className="inline-flex items-center gap-2">
                 <Plus className="size-3.5" />
                 新建工作流
               </span>
-              <span className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono text-[9px] text-black/55">N</span>
+              <span className="rounded-md bg-black/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-black/60">N</span>
             </Link>
           </Button>
         </div>

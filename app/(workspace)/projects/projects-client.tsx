@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -20,6 +20,7 @@ import {
   Trash2,
   Workflow
 } from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -55,7 +56,6 @@ export function ProjectsClient({
   const [creating, setCreating] = useState(false);
   const [queryText, setQueryText] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
-  const [menuId, setMenuId] = useState<string | null>(null);
 
   useEffect(() => {
     if (openCreate) setCreateOpen(true);
@@ -99,7 +99,6 @@ export function ProjectsClient({
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "删除失败");
       setProjects((items) => items.filter((item) => item.id !== project.id));
-      setMenuId(null);
       toast.success("项目已删除");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "删除失败");
@@ -200,21 +199,34 @@ export function ProjectsClient({
                         更新于 {formatDate(project.updated_at, true)}
                       </div>
                     </div>
-                    <div className="relative">
-                      <Button variant="ghost" size="icon" className="size-8" onClick={() => setMenuId(menuId === project.id ? null : project.id)}>
-                        <MoreHorizontal className="size-4" />
-                      </Button>
-                      {menuId === project.id ? (
-                        <div className="absolute right-0 top-9 z-20 w-36 rounded-xl border border-white/[0.1] bg-[#171a20] p-1.5 shadow-2xl">
-                          <Link href={`/studio/${project.id}`} className="flex h-8 items-center gap-2 rounded-lg px-2.5 text-xs text-[var(--muted)] hover:bg-white/[0.05] hover:text-white">
-                            <Workflow className="size-3.5" /> 打开画布
-                          </Link>
-                          <button onClick={() => void deleteProject(project)} className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-xs text-red-300 hover:bg-red-500/[0.08]">
+                    <DropdownMenu.Root>
+                      <DropdownMenu.Trigger asChild>
+                        <Button variant="ghost" size="icon" className="size-8">
+                          <MoreHorizontal className="size-4" />
+                        </Button>
+                      </DropdownMenu.Trigger>
+                      <DropdownMenu.Portal>
+                        <DropdownMenu.Content
+                          align="end"
+                          sideOffset={6}
+                          collisionPadding={12}
+                          className="z-[90] min-w-40 rounded-xl border border-white/[0.1] bg-[#171a20] p-1.5 shadow-[0_18px_60px_rgba(0,0,0,.55)] outline-none"
+                        >
+                          <DropdownMenu.Item asChild>
+                            <Link href={`/studio/${project.id}`} className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--muted-strong)] outline-none data-[highlighted]:bg-white/[0.06] data-[highlighted]:text-white">
+                              <Workflow className="size-3.5" /> 打开画布
+                            </Link>
+                          </DropdownMenu.Item>
+                          <DropdownMenu.Separator className="my-1 h-px bg-white/[0.06]" />
+                          <DropdownMenu.Item
+                            onSelect={(event) => { event.preventDefault(); void deleteProject(project); }}
+                            className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-red-300 outline-none data-[highlighted]:bg-red-500/[0.1] data-[highlighted]:text-red-200"
+                          >
                             <Trash2 className="size-3.5" /> 删除项目
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
+                          </DropdownMenu.Item>
+                        </DropdownMenu.Content>
+                      </DropdownMenu.Portal>
+                    </DropdownMenu.Root>
                   </div>
                 </article>
               ))}
@@ -329,4 +341,3 @@ export function ProjectsClient({
     </>
   );
 }
-
