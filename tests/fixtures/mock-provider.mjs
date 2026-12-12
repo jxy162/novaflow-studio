@@ -10,6 +10,18 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url || "/", `http://127.0.0.1:${port}`);
   response.setHeader("Access-Control-Allow-Origin", "*");
 
+  if (request.method === "GET" && url.pathname === "/v1/models") {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({
+      data: [
+        { id: "mock-video-v1", display_name: "Mock Video v1", type: "text-to-video" },
+        { id: "mock-video-pro", display_name: "Mock Video Pro", type: "both" },
+        { id: "mock-image-v1", display_name: "Mock Image to Video", type: "image-to-video" }
+      ]
+    }));
+    return;
+  }
+
   if (request.method === "POST" && url.pathname === "/v1/video") {
     let body = "";
     for await (const chunk of request) body += chunk;

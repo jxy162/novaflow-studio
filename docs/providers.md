@@ -22,6 +22,36 @@ API Key 使用 AES-256-GCM 加密后保存。运行 Worker 时才会解密。
 
 模型目录中的每一项包含模型 ID、显示名称、生成模式、默认时长、画幅和分辨率。节点侧优先显示模型名称，同时仍然允许手动输入模型 ID。
 
+### 拉取模型列表
+
+配置表单中的「拉取模型列表」会使用当前 API Key 请求服务商的模型目录：
+
+- Replicate：默认读取 `/v1/models?limit=100`
+- fal：默认读取 fal Models API
+- Runway：默认读取 `/v1/models`
+- 自定义 HTTP：必须填写「模型列表 API」，或使用 `modelsUrl` 高级配置
+
+解析结果会先进入预览面板，可搜索、全选并只导入需要的模型。常见响应格式 `data[]`、`models[]`、`results[]`、`items[]` 都会自动识别。
+
+自定义服务可配置：
+
+```json
+{
+  "modelsUrl": "https://api.example.com/v1/models",
+  "modelsPath": "data.items",
+  "modelIdField": "model_id",
+  "modelNameField": "display_name",
+  "modelFilter": "kling|veo",
+  "modelsAuthType": "header",
+  "modelsAuthHeader": "X-API-Key",
+  "modelsHeaders": {
+    "X-Client": "novaflow"
+  }
+}
+```
+
+`modelsPath` 指向响应中的数组；`modelIdField` 与 `modelNameField` 支持点号路径。`modelFilter` 是可选正则表达式。模型列表地址支持 `{{apiKey}}` 占位符。
+
 ## fal.ai
 
 - 类型：`fal`

@@ -5,7 +5,7 @@
 > 设计参考了 ReUI 的现代组件质感与 LibTV 的创作工作台信息架构，但代码、交互和执行引擎均为独立实现。
 ![NovaFlow Studio 工作流编辑器](docs/studio.png)
 
-<p align="center"><a href="docs/provider-profiles.png">模型配置</a> · <a href="docs/provider-presets.png">配置预设</a> · <a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
+<p align="center"><a href="docs/provider-profiles.png">模型配置</a> · <a href="docs/provider-presets.png">配置预设</a> · <a href="docs/provider-model-discovery.png">拉取模型列表</a> · <a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
 
 ## 核心能力
 
@@ -91,6 +91,8 @@ docker compose up -d --force-recreate web worker
 - **预设模板**：官方服务、Kling/Veo 等模型预设自动填充协议、端点和模型目录。
 - **配置档案**：同一预设可创建多份账号配置，API Key 加密保存。
 - **模型目录**：每个档案维护模型名称、类型、默认时长、画幅和分辨率。
+- **实时拉取模型**：支持从服务商 `/models` 接口获取模型列表，预览筛选后导入档案。
+- **官网与文档入口**：每份配置保存服务商官网地址，卡片上可直接打开控制台或文档。
 - **默认配置**：一键切换默认 Provider，新视频节点自动引用；已有工作流保持不变。
 - **档案管理**：支持复制、排序和独立备注，便于区分生产、测试与不同服务商。
 

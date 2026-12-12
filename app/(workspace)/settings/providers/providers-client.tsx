@@ -62,6 +62,7 @@ type ProviderForm = {
   category: string;
   presetId: string;
   websiteUrl: string;
+  modelsUrl: string;
   defaultModel: string;
   models: ProviderModel[];
   configText: string;
@@ -77,6 +78,7 @@ const EMPTY_FORM: ProviderForm = {
   category: "custom",
   presetId: "",
   websiteUrl: "",
+  modelsUrl: "",
   defaultModel: "",
   models: [],
   configText: "{}",
@@ -93,6 +95,7 @@ function formFromPreset(preset: ProviderPreset): ProviderForm {
     category: preset.category,
     presetId: preset.id,
     websiteUrl: preset.websiteUrl,
+    modelsUrl: String(preset.config.modelsUrl || ""),
     defaultModel: String(preset.config.defaultModel || preset.models.find((model) => model.recommended)?.id || preset.models[0]?.id || ""),
     models: structuredClone(preset.models),
     configText: JSON.stringify(preset.config, null, 2),
@@ -112,6 +115,11 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
   const [form, setForm] = useState<ProviderForm>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [discovering, setDiscovering] = useState(false);
+  const [discovered, setDiscovered] = useState<ProviderModel[]>([]);
+  const [selectedDiscovered, setSelectedDiscovered] = useState<Set<string>>(new Set());
+  const [discoverSearch, setDiscoverSearch] = useState("");
+  const [discoverSource, setDiscoverSource] = useState("");
 
   const defaultProvider = providers.find((provider) => provider.isDefault) || providers[0] || null;
   const totalModels = providers.reduce((sum, provider) => sum + getProviderModels(provider.config).length, 0);
@@ -151,18 +159,27 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
     return data.providers as ProviderPublic[];
   }
 
+  function resetDiscovery() {
+    setDiscovered([]);
+    setSelectedDiscovered(new Set());
+    setDiscoverSearch("");
+    setDiscoverSource("");
+  }
+
   function openCreate() {
     setPreset(null);
     setForm(EMPTY_FORM);
     setStep("preset");
     setPresetSearch("");
     setPresetCategory("all");
+    resetDiscovery();
     setOpen(true);
   }
 
   function choosePreset(item: ProviderPreset) {
     setPreset(item);
     setForm({ ...formFromPreset(item), isDefault: providers.length === 0 });
+    resetDiscovery();
     setStep("form");
   }
 
@@ -170,6 +187,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
     const storedPreset = getProviderPreset(String(provider.config.presetId || ""));
     const { defaultModel, models, presetId, websiteUrl, ...advanced } = provider.config;
     setPreset(storedPreset);
+    resetDiscovery();
     setForm({
       id: provider.id,
       name: provider.name,
@@ -180,6 +198,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
       category: provider.category,
       presetId: String(presetId || ""),
       websiteUrl: String(websiteUrl || ""),
+      modelsUrl: String(provider.config.modelsUrl || ""),
       defaultModel: String(defaultModel || getProviderModels(provider.config)[0]?.id || ""),
       models: getProviderModels(provider.config),
       configText: JSON.stringify(advanced, null, 2),
@@ -187,6 +206,64 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
     });
     setStep("form");
     setOpen(true);
+  }
+
+  async function fetchRemoteModels() {
+    let advanced: Record<string, unknown>;
+    try {
+      advanced = JSON.parse(form.configText || "{}");
+      if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error();
+    } catch {
+      return toast.error("高级配置必须是合法 JSON 对象");
+    }
+    setDiscovering(true);
+    resetDiscovery();
+    try {
+      const response = await fetch("/api/providers/discover-models", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          providerId: form.id,
+          kind: form.kind,
+          baseUrl: form.baseUrl.trim() || null,
+          apiKey: form.apiKey.trim() || undefined,
+          config: {
+            ...advanced,
+            modelsUrl: form.modelsUrl.trim() || undefined,
+            websiteUrl: form.websiteUrl.trim() || undefined
+          }
+        })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "拉取模型列表失败");
+      const fetched = data.models as ProviderModel[];
+      setDiscovered(fetched);
+      setSelectedDiscovered(new Set(fetched.map((model) => model.id)));
+      setDiscoverSource(String(data.sourceUrl || ""));
+      setForm((current) => ({ ...current, modelsUrl: String(data.sourceUrl || current.modelsUrl) }));
+      toast.success(`获取到 ${fetched.length} 个模型`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "拉取模型列表失败");
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  function importDiscoveredModels() {
+    const selected = discovered.filter((model) => selectedDiscovered.has(model.id));
+    if (!selected.length) return toast.error("请至少选择一个模型");
+    const existing = new Map(form.models.map((model) => [model.id, model]));
+    for (const model of selected) {
+      if (!existing.has(model.id)) existing.set(model.id, model);
+    }
+    const models = [...existing.values()];
+    setForm({
+      ...form,
+      models,
+      defaultModel: form.defaultModel || selected.find((model) => model.recommended)?.id || selected[0].id
+    });
+    resetDiscovery();
+    toast.success(`已导入 ${selected.length} 个模型`);
   }
 
   async function saveProvider() {
@@ -203,6 +280,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
       ...advanced,
       presetId: form.presetId || undefined,
       websiteUrl: form.websiteUrl || undefined,
+      modelsUrl: form.modelsUrl.trim() || undefined,
       defaultModel: form.defaultModel || form.models[0]?.id || "",
       models: form.models
     };
@@ -352,6 +430,8 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
               const meta = KIND_META[provider.kind];
               const models = getProviderModels(provider.config);
               const defaultModel = String(provider.config.defaultModel || models[0]?.id || "");
+              const websiteUrl = String(provider.config.websiteUrl || "");
+              const modelsUrl = String(provider.config.modelsUrl || "");
               return (
                 <article key={provider.id} className={cn("panel group rounded-2xl p-5 transition", provider.isDefault && "border-[var(--accent)]/25 bg-[linear-gradient(135deg,rgba(198,255,74,.035),rgba(255,255,255,.008))]")}>
                   <div className="flex items-start gap-4">
@@ -363,6 +443,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                         <h2 className="truncate text-sm font-medium">{provider.name}</h2>
                         {provider.isDefault ? <Badge className="badge-running"><Star className="size-2.5 fill-current" /> 默认</Badge> : null}
                         <Badge className="badge-neutral">{CATEGORY_LABEL[provider.category] || provider.category}</Badge>
+                        {websiteUrl ? <a href={websiteUrl} target="_blank" rel="noreferrer" className="text-[var(--subtle)] transition hover:text-[var(--accent)]" title="打开官网"><ExternalLink className="size-3.5" /></a> : null}
                       </div>
                       <div className="mt-1 text-[10px] text-[var(--subtle)]">{meta.label} · {models.length} 个模型</div>
                     </div>
@@ -377,6 +458,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                   <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-black/15 p-3 text-[10px]">
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">默认模型</span><span className="truncate font-mono text-[var(--muted)]">{defaultModel || "未设置"}</span></div>
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">Base URL</span><span className="truncate font-mono text-[var(--muted)]">{provider.baseUrl || "官方默认"}</span></div>
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">模型列表</span><span className="truncate font-mono text-[var(--muted)]">{modelsUrl || "服务商默认 /models"}</span></div>
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">密钥</span><span className="inline-flex items-center gap-1 text-[var(--success)]"><LockKeyhole className="size-2.5" /> {provider.hasSecret ? "已加密" : "未设置"}</span></div>
                   </div>
 
@@ -460,13 +542,45 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 <Field label="配置名称"><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="例如：fal 生产账号" /></Field>
                 <Field label="Base URL" hint="可被预设覆盖"><Input value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })} placeholder={form.kind === "custom" ? "自定义协议中配置" : "官方默认"} /></Field>
+                <Field label="官网地址" hint="控制台 / 文档"><div className="relative"><ExternalLink className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--subtle)]" /><Input value={form.websiteUrl} onChange={(event) => setForm({ ...form, websiteUrl: event.target.value })} placeholder="https://..." className="pl-9" /></div></Field>
                 <Field label="API Key" hint={form.id ? "留空保持不变" : "必填"}><div className="relative"><KeyRound className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--subtle)]" /><Input type="password" value={form.apiKey} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} placeholder={form.id ? "••••••••（已保存）" : "输入服务商 API Key"} className="pl-9" /></div></Field>
                 <Field label="默认模型"><Select value={form.defaultModel} onChange={(event) => setForm({ ...form, defaultModel: event.target.value })}><option value="">请选择</option>{form.models.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}{form.defaultModel && !form.models.some((model) => model.id === form.defaultModel) ? <option value={form.defaultModel}>{form.defaultModel}</option> : null}</Select></Field>
                 <Field label="备注" className="sm:col-span-2"><Input value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="账号、套餐、用途或额度说明" /></Field>
+                <Field label="模型列表 API" hint="留空使用服务商默认" className="sm:col-span-2"><Input value={form.modelsUrl} onChange={(event) => setForm({ ...form, modelsUrl: event.target.value })} placeholder="https://api.example.com/v1/models" className="font-mono text-[10px]" /></Field>
               </div>
 
               <div className="mt-5">
-                <div className="mb-2 flex items-center justify-between"><div><div className="text-xs font-medium text-[var(--muted-strong)]">模型目录</div><div className="mt-0.5 text-[9px] text-[var(--subtle)]">节点中会显示这些模型名称和默认参数</div></div><Button variant="secondary" size="sm" onClick={() => setForm({ ...form, models: [...form.models, { id: "", name: "", mode: "both", defaultDuration: 5, aspectRatio: "16:9", resolution: "720p" }] })}><Plus className="size-3" /> 添加模型</Button></div>
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <div><div className="text-xs font-medium text-[var(--muted-strong)]">模型目录</div><div className="mt-0.5 text-[9px] text-[var(--subtle)]">可从服务商实时拉取，再选择导入档案</div></div>
+                  <div className="flex gap-2">
+                    <Button variant="secondary" size="sm" onClick={() => void fetchRemoteModels()} disabled={discovering}>{discovering ? <LoaderCircle className="size-3 animate-spin" /> : <Webhook className="size-3" />}拉取模型列表</Button>
+                    <Button variant="subtle" size="sm" onClick={() => setForm({ ...form, models: [...form.models, { id: "", name: "", mode: "both", defaultDuration: 5, aspectRatio: "16:9", resolution: "720p" }] })}><Plus className="size-3" /> 手动添加</Button>
+                  </div>
+                </div>
+                {discovered.length ? (
+                  <div className="mb-3 rounded-xl border border-[var(--accent)]/15 bg-[var(--accent)]/[0.025] p-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div><div className="text-[10px] font-medium text-[var(--accent)]">已获取 {discovered.length} 个模型</div><div className="mt-0.5 max-w-xl truncate font-mono text-[8px] text-[var(--subtle)]">{discoverSource}</div></div>
+                      <div className="flex gap-2">
+                        <Button variant="ghost" size="sm" onClick={() => setSelectedDiscovered(new Set(discovered.map((model) => model.id)))}>全选</Button>
+                        <Button size="sm" onClick={importDiscoveredModels}><Plus className="size-3" /> 导入 {selectedDiscovered.size} 个</Button>
+                      </div>
+                    </div>
+                    <div className="relative mt-3"><Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--subtle)]" /><Input value={discoverSearch} onChange={(event) => setDiscoverSearch(event.target.value)} placeholder="筛选获取到的模型" className="pl-9" /></div>
+                    <div className="scrollbar-thin mt-2 grid max-h-44 gap-1.5 overflow-y-auto sm:grid-cols-2">
+                      {discovered.filter((model) => !discoverSearch.trim() || `${model.id} ${model.name}`.toLowerCase().includes(discoverSearch.trim().toLowerCase())).map((model) => {
+                        const selected = selectedDiscovered.has(model.id);
+                        const exists = form.models.some((item) => item.id === model.id);
+                        return (
+                          <button key={model.id} type="button" disabled={exists} onClick={() => { const next = new Set(selectedDiscovered); if (selected) next.delete(model.id); else next.add(model.id); setSelectedDiscovered(next); }} className={cn("flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition", exists ? "border-white/[0.04] opacity-40" : selected ? "border-[var(--accent)]/25 bg-[var(--accent)]/[0.04]" : "border-white/[0.06] bg-black/10 hover:border-white/[0.12]")}>
+                            <span className={cn("grid size-4 shrink-0 place-items-center rounded border", selected || exists ? "border-[var(--accent)] bg-[var(--accent)] text-black" : "border-white/[0.12]")}>{selected || exists ? <Check className="size-2.5" /> : null}</span>
+                            <span className="min-w-0"><span className="block truncate text-[9px] text-[var(--muted-strong)]">{model.name}</span><span className="block truncate font-mono text-[8px] text-[var(--subtle)]">{model.id}</span></span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
                 <div className="scrollbar-thin max-h-[32vh] space-y-2 overflow-y-auto pr-1">
                   {form.models.map((model, index) => (
                     <div key={index} className="rounded-xl border border-white/[0.065] bg-white/[0.018] p-3">
