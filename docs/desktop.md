@@ -70,7 +70,7 @@ pnpm desktop:icons
 
 ### 安装或升级时提示 Failed to uninstall old application files
 
-这是早期桌面测试版的已知问题：pnpm 虚拟目录中的部分路径超过 Windows 260 字符限制，NSIS 卸载器无法重命名/删除这些文件。`v1.5.7` 已把运行时的 `node_modules` 改为扁平结构，最长路径约 208 字符，并已实测覆盖升级。
+这是早期桌面测试版的已知问题：pnpm 虚拟目录中的部分路径超过 Windows 260 字符限制，NSIS 卸载器无法重命名/删除这些文件。`v1.5.7` 已把运行时的 `node_modules` 改为扁平结构（最长路径约 208 字符），并在安装器的 `customInit` 中用 Windows 长路径前缀 `\\?\` 自动清理旧版 `.pnpm` / `.pnpm.bak`。`1.4.2 → 1.5.7` 覆盖升级已实测通过。
 
 如果从早期测试版升级仍然失败，先手动卸载旧版：
 
