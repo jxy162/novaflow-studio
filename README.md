@@ -35,7 +35,7 @@
 
 ## Windows 桌面版
 
-[下载 v1.5.6 Windows 安装包](https://github.com/jxy162/novaflow-studio/releases/tag/v1.5.6)
+[下载 v1.5.7 Windows 安装包](https://github.com/jxy162/novaflow-studio/releases/tag/v1.5.7)
 
 桌面安装版无需 Docker、Node.js 或 PostgreSQL，安装后可直接运行：
 
@@ -53,9 +53,9 @@ pnpm desktop:run
 pnpm desktop:dist
 ```
 
-安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.5.6` 的 Windows 安装包约 190 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
+安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.5.7` 的 Windows 安装包约 190 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
 
-> 升级说明：安装器会先关闭正在运行的 NovaFlow Studio。若从早期测试版升级时提示 “Failed to uninstall old application files”，请先手动运行旧版 `Uninstall NovaFlow Studio.exe /S`，再安装新版。早期测试版使用 pnpm 虚拟目录，部分文件路径超过 Windows 260 字符限制，导致 NSIS 无法清理；`v1.5.6` 已改为扁平、自包含的 `node_modules`，正常覆盖升级已实测通过。
+> 升级说明：安装器会先关闭正在运行的 NovaFlow Studio。若从早期测试版升级时提示 “Failed to uninstall old application files”，请先手动运行旧版 `Uninstall NovaFlow Studio.exe /S`，再安装新版。早期测试版使用 pnpm 虚拟目录，部分文件路径超过 Windows 260 字符限制，导致 NSIS 无法清理；`v1.5.7` 已改为扁平、自包含的 `node_modules`，正常覆盖升级已实测通过。
 
 ## 快速开始
 
