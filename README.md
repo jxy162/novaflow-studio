@@ -35,6 +35,8 @@
 
 ## Windows 桌面版
 
+[下载 v1.5.6 Windows 安装包](https://github.com/jxy162/novaflow-studio/releases/tag/v1.5.6)
+
 桌面安装版无需 Docker、Node.js 或 PostgreSQL，安装后可直接运行：
 
 - 不提供注册、登录、用户管理和账户设置。
