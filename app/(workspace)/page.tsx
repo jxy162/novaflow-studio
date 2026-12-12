@@ -130,12 +130,12 @@ export default async function DashboardPage() {
           {user.role === "admin" ? (
             <Button asChild variant="secondary" size="sm">
               <Link href="/settings/providers">
-                配置模型服务
+                配置模型
                 <ArrowRight className="size-3.5" />
               </Link>
             </Button>
           ) : (
-            <span className="text-[11px] text-[var(--subtle)]">请联系管理员配置模型服务</span>
+            <span className="text-[11px] text-[var(--subtle)]">请联系管理员配置模型</span>
           )}
         </div>
       ) : null}

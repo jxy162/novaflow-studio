@@ -1,9 +1,9 @@
 ﻿import { NextResponse } from "next/server";
 import { z } from "zod";
 import { encryptSecret } from "@/lib/crypto";
-import { query } from "@/lib/db";
+import { query, withTransaction } from "@/lib/db";
 import { requireAdminUser } from "@/lib/api-auth";
-import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
+import { assertMutationOrigin, jsonError } from "@/lib/http";
 import { PROVIDER_KINDS } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -18,6 +18,10 @@ function publicProvider(row: Record<string, unknown>) {
     baseUrl: row.base_url,
     config: row.config,
     hasSecret: Boolean(row.secret_ciphertext),
+    isDefault: Boolean(row.is_default),
+    notes: row.notes || "",
+    category: row.category || "custom",
+    sortIndex: Number(row.sort_index || 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   };
@@ -34,7 +38,10 @@ export async function PATCH(request: Request, context: Context) {
         kind: z.enum(PROVIDER_KINDS).optional(),
         baseUrl: z.string().url().nullish().or(z.literal("")).optional(),
         config: z.record(z.string(), z.unknown()).optional(),
-        apiKey: z.string().max(1000).optional()
+        apiKey: z.string().max(1000).optional(),
+        notes: z.string().max(500).optional(),
+        category: z.string().max(40).optional(),
+        isDefault: z.boolean().optional()
       })
       .parse(await request.json());
     const existing = await query<{ secret_ciphertext: string }>(
@@ -42,27 +49,43 @@ export async function PATCH(request: Request, context: Context) {
       [id]
     );
     if (!existing.rowCount) return NextResponse.json({ error: "模型服务不存在" }, { status: 404 });
-    const result = await query(
-      `UPDATE providers
-          SET name = COALESCE($2, name),
-              kind = COALESCE($3, kind),
-              base_url = CASE WHEN $4::boolean THEN $5 ELSE base_url END,
-              config = COALESCE($6, config),
-              secret_ciphertext = $7,
-              updated_at = now()
-        WHERE id = $1
-        RETURNING id, name, kind, base_url, config, secret_ciphertext, created_at, updated_at`,
-      [
-        id,
-        body.name ?? null,
-        body.kind ?? null,
-        body.baseUrl !== undefined,
-        body.baseUrl || null,
-        body.config ? JSON.stringify(body.config) : null,
-        body.apiKey ? encryptSecret({ apiKey: body.apiKey }) : existing.rows[0].secret_ciphertext
-      ]
-    );
-    return NextResponse.json({ provider: publicProvider(result.rows[0]) });
+    const provider = await withTransaction(async (client) => {
+      if (body.isDefault) await client.query("UPDATE providers SET is_default = false WHERE id <> $1", [id]);
+      const result = await client.query(
+        `UPDATE providers
+            SET name = COALESCE($2, name),
+                kind = COALESCE($3, kind),
+                base_url = CASE WHEN $4::boolean THEN $5 ELSE base_url END,
+                config = COALESCE($6, config),
+                secret_ciphertext = $7,
+                notes = COALESCE($8, notes),
+                category = COALESCE($9, category),
+                is_default = COALESCE($10, is_default),
+                updated_at = now()
+          WHERE id = $1
+          RETURNING id, name, kind, base_url, config, secret_ciphertext, is_default, notes, category, sort_index, created_at, updated_at`,
+        [
+          id,
+          body.name ?? null,
+          body.kind ?? null,
+          body.baseUrl !== undefined,
+          body.baseUrl || null,
+          body.config ? JSON.stringify(body.config) : null,
+          body.apiKey ? encryptSecret({ apiKey: body.apiKey }) : existing.rows[0].secret_ciphertext,
+          body.notes ?? null,
+          body.category ?? null,
+          body.isDefault ?? null
+        ]
+      );
+      const hasDefault = await client.query("SELECT 1 FROM providers WHERE is_default = true LIMIT 1");
+      if (!hasDefault.rowCount) {
+        await client.query(
+          "UPDATE providers SET is_default = true WHERE id = (SELECT id FROM providers ORDER BY COALESCE(sort_index, 999999), created_at LIMIT 1)"
+        );
+      }
+      return result.rows[0];
+    });
+    return NextResponse.json({ provider: publicProvider(provider) });
   } catch (error) {
     return jsonError(error);
   }
@@ -73,8 +96,16 @@ export async function DELETE(request: Request, context: Context) {
     assertMutationOrigin(request);
     await requireAdminUser();
     const { id } = await context.params;
-    const result = await query("DELETE FROM providers WHERE id = $1 RETURNING id", [id]);
-    if (!result.rowCount) return NextResponse.json({ error: "模型服务不存在" }, { status: 404 });
+    await withTransaction(async (client) => {
+      const result = await client.query("DELETE FROM providers WHERE id = $1 RETURNING id", [id]);
+      if (!result.rowCount) throw new Error("模型服务不存在");
+      const hasDefault = await client.query("SELECT 1 FROM providers WHERE is_default = true LIMIT 1");
+      if (!hasDefault.rowCount) {
+        await client.query(
+          "UPDATE providers SET is_default = true WHERE id = (SELECT id FROM providers ORDER BY COALESCE(sort_index, 999999), created_at LIMIT 1)"
+        );
+      }
+    });
     return NextResponse.json({ ok: true });
   } catch (error) {
     return jsonError(error);

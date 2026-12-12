@@ -5,13 +5,14 @@
 > 设计参考了 ReUI 的现代组件质感与 LibTV 的创作工作台信息架构，但代码、交互和执行引擎均为独立实现。
 ![NovaFlow Studio 工作流编辑器](docs/studio.png)
 
-<p align="center"><a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
+<p align="center"><a href="docs/provider-profiles.png">模型配置</a> · <a href="docs/provider-presets.png">配置预设</a> · <a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
 
 ## 核心能力
 
 - **可视化节点编辑器**：基于 React Flow，支持拖拽、连线、多选、撤销/重做、自动布局、JSON 导出与自动保存。
 - **真实异步执行**：PostgreSQL 持久队列 + 独立 Worker，支持并发、进度、实时日志、取消、崩溃恢复。
 - **多模型适配器**：内置 fal.ai、Replicate、Runway，并提供通用 HTTP 创建任务/轮询状态适配器。
+- **Provider Profiles**：参考 CC Switch 的配置方案，提供预设模板、配置档案、模型目录、默认配置切换、复制与排序。
 - **自定义 API**：通过 JSON 模板定义创建请求、状态路径、成功/失败值、结果路径和占位符，无需改代码。
 - **媒体处理**：ffmpeg 视频拼接、抽帧、缩略图；支持视频 Range 播放。
 - **生产基础设施**：AES-256-GCM 密钥加密、HttpOnly 会话、Docker Compose、健康检查、持久卷、CI。
@@ -84,6 +85,14 @@ docker compose up -d --force-recreate web worker
 | Replicate | 官方模型、社区模型和 deployment | `https://api.replicate.com/v1` |
 | Runway | Gen 系列文生视频 / 图生视频 | `https://api.dev.runwayml.com` |
 | 自定义 HTTP | 任意“创建任务 → 轮询状态 → 获取结果”REST API | 由配置决定 |
+
+模型配置采用 CC Switch 风格的 Provider Profile：
+
+- **预设模板**：官方服务、Kling/Veo 等模型预设自动填充协议、端点和模型目录。
+- **配置档案**：同一预设可创建多份账号配置，API Key 加密保存。
+- **模型目录**：每个档案维护模型名称、类型、默认时长、画幅和分辨率。
+- **默认配置**：一键切换默认 Provider，新视频节点自动引用；已有工作流保持不变。
+- **档案管理**：支持复制、排序和独立备注，便于区分生产、测试与不同服务商。
 
 节点中的“模型 ID”由服务商决定，例如 fal 的 `fal-ai/...`、Replicate 的 `owner/name`。不同服务的字段差异可在高级 JSON 中用 `fieldMap` 和 `params` 覆盖。
 

@@ -2,159 +2,210 @@
 
 import { useMemo, useState } from "react";
 import {
+  ArrowLeft,
   Box,
   Check,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleDot,
   Copy,
   ExternalLink,
   KeyRound,
   LoaderCircle,
   LockKeyhole,
+  Pencil,
   Plus,
-  Settings2,
+  Search,
   ShieldCheck,
+  Sparkles,
+  Star,
   Trash2,
-  Webhook
+  Webhook,
+  X
 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/primitives";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Field, Input, Select, Textarea } from "@/components/ui/primitives";
-import type { ProviderKind, ProviderPublic } from "@/lib/types";
+import type { ProviderModel, ProviderPublic, ProviderKind } from "@/lib/types";
+import {
+  PROVIDER_CATEGORIES,
+  PROVIDER_PRESETS,
+  getProviderModels,
+  getProviderPreset,
+  type ProviderPreset
+} from "@/lib/provider-presets";
 import { cn, formatDate } from "@/lib/utils";
 
-const KIND_META: Record<ProviderKind, { label: string; description: string; color: string }> = {
-  fal: { label: "fal.ai", description: "Queue API，适合 Kling、Veo、Hailuo 等模型", color: "#f4c95d" },
-  replicate: { label: "Replicate", description: "官方模型与社区模型预测 API", color: "#56cfe1" },
-  runway: { label: "Runway", description: "Gen 系列文生/图生视频 API", color: "#b692ff" },
-  custom: { label: "自定义 HTTP", description: "任意创建任务 + 轮询状态的 REST API", color: "#c6ff4a" }
+const KIND_META: Record<ProviderKind, { label: string; color: string }> = {
+  fal: { label: "fal.ai", color: "#f4c95d" },
+  replicate: { label: "Replicate", color: "#56cfe1" },
+  runway: { label: "Runway", color: "#b692ff" },
+  custom: { label: "自定义 HTTP", color: "#c6ff4a" }
 };
 
-const CONFIG_TEMPLATES: Record<ProviderKind, Record<string, unknown>> = {
-  fal: {
-    defaultModel: "fal-ai/kling-video/v2.5-turbo/pro/text-to-video",
-    pollIntervalSeconds: 3,
-    timeoutSeconds: 1800,
-    fieldMap: {
-      prompt: "prompt",
-      image: "image_url",
-      duration: "duration",
-      aspectRatio: "aspect_ratio",
-      resolution: "resolution",
-      negativePrompt: "negative_prompt",
-      seed: "seed"
-    }
-  },
-  replicate: {
-    defaultModel: "kwaivgi/kling-v2.5-turbo-pro",
-    pollIntervalSeconds: 3,
-    timeoutSeconds: 1800,
-    fieldMap: {
-      prompt: "prompt",
-      image: "start_image",
-      duration: "duration",
-      aspectRatio: "aspect_ratio",
-      negativePrompt: "negative_prompt"
-    }
-  },
-  runway: {
-    defaultModel: "gen4.5",
-    apiVersion: "2024-11-06",
-    pollIntervalSeconds: 4,
-    timeoutSeconds: 1800
-  },
-  custom: {
-    createUrl: "https://api.example.com/v1/video/generations",
-    createMethod: "POST",
-    headers: { "X-API-Key": "{{apiKey}}" },
-    authType: "none",
-    createBody: {
-      model: "{{model}}",
-      prompt: "{{prompt}}",
-      image_url: "{{imageUrl}}",
-      duration: "{{duration}}",
-      aspect_ratio: "{{aspectRatio}}"
-    },
-    idPath: "data.task_id",
-    statusUrl: "https://api.example.com/v1/video/generations/{{id}}",
-    statusMethod: "GET",
-    statusPath: "data.status",
-    successValues: ["succeeded", "completed"],
-    failureValues: ["failed", "error", "cancelled"],
-    resultUrlPath: "data.output.video_url",
-    usagePath: "data.usage",
-    promptTokensPath: "prompt_tokens",
-    completionTokensPath: "completion_tokens",
-    totalTokensPath: "total_tokens",
-    pollIntervalSeconds: 3,
-    timeoutSeconds: 1800
-  }
+const CATEGORY_LABEL: Record<string, string> = {
+  official: "官方服务",
+  models: "模型预设",
+  custom: "自定义"
 };
 
-type FormState = {
+type ProviderForm = {
   id?: string;
   name: string;
   kind: ProviderKind;
   baseUrl: string;
   apiKey: string;
+  notes: string;
+  category: string;
+  presetId: string;
+  websiteUrl: string;
+  defaultModel: string;
+  models: ProviderModel[];
   configText: string;
+  isDefault: boolean;
 };
 
-const EMPTY_FORM: FormState = {
+const EMPTY_FORM: ProviderForm = {
   name: "",
   kind: "fal",
   baseUrl: "",
   apiKey: "",
-  configText: JSON.stringify(CONFIG_TEMPLATES.fal, null, 2)
+  notes: "",
+  category: "custom",
+  presetId: "",
+  websiteUrl: "",
+  defaultModel: "",
+  models: [],
+  configText: "{}",
+  isDefault: false
 };
+
+function formFromPreset(preset: ProviderPreset): ProviderForm {
+  return {
+    name: preset.name,
+    kind: preset.kind,
+    baseUrl: preset.baseUrl,
+    apiKey: "",
+    notes: "",
+    category: preset.category,
+    presetId: preset.id,
+    websiteUrl: preset.websiteUrl,
+    defaultModel: String(preset.config.defaultModel || preset.models.find((model) => model.recommended)?.id || preset.models[0]?.id || ""),
+    models: structuredClone(preset.models),
+    configText: JSON.stringify(preset.config, null, 2),
+    isDefault: false
+  };
+}
 
 export function ProvidersClient({ initialProviders }: { initialProviders: ProviderPublic[] }) {
   const [providers, setProviders] = useState(initialProviders);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [step, setStep] = useState<"preset" | "form">("preset");
+  const [presetSearch, setPresetSearch] = useState("");
+  const [presetCategory, setPresetCategory] = useState("all");
+  const [preset, setPreset] = useState<ProviderPreset | null>(null);
+  const [form, setForm] = useState<ProviderForm>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
 
-  const editing = useMemo(() => (form.id ? providers.find((provider) => provider.id === form.id) : null), [form.id, providers]);
+  const defaultProvider = providers.find((provider) => provider.isDefault) || providers[0] || null;
+  const totalModels = providers.reduce((sum, provider) => sum + getProviderModels(provider.config).length, 0);
+  const filteredProviders = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return providers.filter((provider) => {
+      const categoryMatch = category === "all" || provider.category === category;
+      const models = getProviderModels(provider.config);
+      const searchMatch =
+        !needle ||
+        provider.name.toLowerCase().includes(needle) ||
+        provider.notes.toLowerCase().includes(needle) ||
+        models.some((model) => `${model.name} ${model.id}`.toLowerCase().includes(needle));
+      return categoryMatch && searchMatch;
+    });
+  }, [category, providers, search]);
+  const presets = useMemo(() => {
+    const needle = presetSearch.trim().toLowerCase();
+    return [...PROVIDER_PRESETS]
+      .sort((a, b) => (a.category === "custom" ? -1 : b.category === "custom" ? 1 : 0))
+      .filter((item) => {
+        const categoryMatch = presetCategory === "all" || item.category === presetCategory;
+        const searchMatch =
+          !needle ||
+          `${item.name} ${item.shortName} ${item.description} ${item.kind} ${item.models.map((model) => `${model.name} ${model.id}`).join(" ")}`
+            .toLowerCase()
+            .includes(needle);
+        return categoryMatch && searchMatch;
+      });
+  }, [presetCategory, presetSearch]);
+
+  async function loadProviders() {
+    const response = await fetch("/api/providers", { cache: "no-store" });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "读取模型服务失败");
+    setProviders(data.providers);
+    return data.providers as ProviderPublic[];
+  }
 
   function openCreate() {
-    setForm({ ...EMPTY_FORM, configText: JSON.stringify(CONFIG_TEMPLATES.fal, null, 2) });
+    setPreset(null);
+    setForm(EMPTY_FORM);
+    setStep("preset");
+    setPresetSearch("");
+    setPresetCategory("all");
     setOpen(true);
   }
 
+  function choosePreset(item: ProviderPreset) {
+    setPreset(item);
+    setForm({ ...formFromPreset(item), isDefault: providers.length === 0 });
+    setStep("form");
+  }
+
   function openEdit(provider: ProviderPublic) {
+    const storedPreset = getProviderPreset(String(provider.config.presetId || ""));
+    const { defaultModel, models, presetId, websiteUrl, ...advanced } = provider.config;
+    setPreset(storedPreset);
     setForm({
       id: provider.id,
       name: provider.name,
       kind: provider.kind,
       baseUrl: provider.baseUrl || "",
       apiKey: "",
-      configText: JSON.stringify(provider.config, null, 2)
+      notes: provider.notes,
+      category: provider.category,
+      presetId: String(presetId || ""),
+      websiteUrl: String(websiteUrl || ""),
+      defaultModel: String(defaultModel || getProviderModels(provider.config)[0]?.id || ""),
+      models: getProviderModels(provider.config),
+      configText: JSON.stringify(advanced, null, 2),
+      isDefault: provider.isDefault
     });
+    setStep("form");
     setOpen(true);
   }
 
-  function changeKind(kind: ProviderKind) {
-    setForm((current) => ({
-      ...current,
-      kind,
-      baseUrl: "",
-      configText: JSON.stringify(CONFIG_TEMPLATES[kind], null, 2)
-    }));
-  }
-
-  async function save() {
-    if (!form.name.trim()) return toast.error("请填写服务名称");
+  async function saveProvider() {
+    if (!form.name.trim()) return toast.error("请填写配置名称");
     if (!form.id && !form.apiKey.trim()) return toast.error("请填写 API Key");
-    let config: Record<string, unknown>;
+    let advanced: Record<string, unknown>;
     try {
-      config = JSON.parse(form.configText || "{}");
-      if (!config || typeof config !== "object" || Array.isArray(config)) throw new Error();
+      advanced = JSON.parse(form.configText || "{}");
+      if (!advanced || typeof advanced !== "object" || Array.isArray(advanced)) throw new Error();
     } catch {
       return toast.error("高级配置必须是合法 JSON 对象");
     }
+    const config = {
+      ...advanced,
+      presetId: form.presetId || undefined,
+      websiteUrl: form.websiteUrl || undefined,
+      defaultModel: form.defaultModel || form.models[0]?.id || "",
+      models: form.models
+    };
     setSaving(true);
     try {
       const response = await fetch(form.id ? `/api/providers/${form.id}` : "/api/providers", {
@@ -165,20 +216,70 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
           kind: form.kind,
           baseUrl: form.baseUrl.trim() || null,
           apiKey: form.apiKey.trim() || undefined,
+          notes: form.notes.trim(),
+          category: form.category,
+          isDefault: form.isDefault,
           config
         })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "保存失败");
-      setProviders((current) =>
-        form.id ? current.map((item) => (item.id === form.id ? data.provider : item)) : [...current, data.provider]
-      );
-      toast.success(form.id ? "模型服务已更新" : "模型服务已连接");
+      await loadProviders();
+      toast.success(form.id ? "模型配置已更新" : "模型配置已添加");
       setOpen(false);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "保存失败");
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function setDefault(provider: ProviderPublic) {
+    if (provider.isDefault) return;
+    try {
+      const response = await fetch(`/api/providers/${provider.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isDefault: true })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "切换失败");
+      await loadProviders();
+      toast.success(`默认模型配置已切换为「${provider.name}」`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "切换失败");
+    }
+  }
+
+  async function duplicateProvider(provider: ProviderPublic) {
+    try {
+      const response = await fetch(`/api/providers/${provider.id}/duplicate`, { method: "POST" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "复制失败");
+      await loadProviders();
+      toast.success("已创建配置副本");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "复制失败");
+    }
+  }
+
+  async function moveProvider(provider: ProviderPublic, direction: -1 | 1) {
+    const index = providers.findIndex((item) => item.id === provider.id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= providers.length) return;
+    const reordered = [...providers];
+    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    setProviders(reordered.map((item, sortIndex) => ({ ...item, sortIndex })));
+    try {
+      const response = await fetch("/api/providers/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids: reordered.map((item) => item.id) })
+      });
+      if (!response.ok) throw new Error((await response.json()).error || "排序失败");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "排序失败");
+      await loadProviders();
     }
   }
 
@@ -190,221 +291,210 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
     }
     try {
       const response = await fetch(`/api/providers/${provider.id}`, { method: "DELETE" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "删除失败");
-      setProviders((current) => current.filter((item) => item.id !== provider.id));
+      if (!response.ok) throw new Error((await response.json()).error || "删除失败");
       setDeleteId(null);
-      toast.success("模型服务已删除");
+      await loadProviders();
+      toast.success("模型配置已删除");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "删除失败");
     }
   }
 
-  async function copySample() {
-    await navigator.clipboard.writeText(JSON.stringify(CONFIG_TEMPLATES.custom, null, 2));
-    toast.success("自定义 API 模板已复制");
-  }
-
   return (
     <>
-      <div className="mx-auto max-w-[1280px] px-5 pb-24 pt-7 sm:px-8 lg:px-10 lg:pb-12 lg:pt-9">
+      <div className="mx-auto max-w-[1320px] px-5 pb-24 pt-7 sm:px-8 lg:px-10 lg:pb-12 lg:pt-9">
         <header className="mb-8 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--accent)]">Providers</div>
-            <h1 className="text-3xl font-semibold tracking-[-0.045em]">模型服务</h1>
-            <p className="mt-1.5 text-sm text-[var(--muted)]">安全保存 API 凭据，并在视频生成节点中按需选择。</p>
+            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.14em] text-[var(--accent)]">
+              <Sparkles className="size-3.5" /> Provider profiles
+            </div>
+            <h1 className="text-3xl font-semibold tracking-[-0.045em]">模型配置</h1>
+            <p className="mt-1.5 text-sm text-[var(--muted)]">预设模板、配置档案、模型目录与默认服务一键切换。</p>
           </div>
-          <Button size="lg" onClick={openCreate}>
-            <Plus className="size-4" /> 连接模型
-          </Button>
+          <Button size="lg" onClick={openCreate}><Plus className="size-4" /> 添加配置</Button>
         </header>
 
-        <div className="mb-6 flex items-start gap-3 rounded-2xl border border-white/[0.075] bg-white/[0.018] p-4">
-          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-[var(--success)]" />
-          <div>
-            <div className="text-xs font-medium text-[var(--muted-strong)]">密钥使用 AES-256-GCM 加密后存入数据库</div>
-            <p className="mt-1 text-[11px] leading-5 text-[var(--subtle)]">
-              服务端只在调用模型时解密。API 响应与界面永远不会返回明文 Key；请妥善备份 APP_ENCRYPTION_KEY。
-            </p>
+        <div className="mb-5 grid gap-3 md:grid-cols-3">
+          <div className="panel rounded-2xl p-4">
+            <div className="text-[10px] uppercase tracking-[0.12em] text-[var(--subtle)]">当前默认</div>
+            <div className="mt-2 flex items-center gap-2 text-sm font-medium"><Star className="size-4 fill-[var(--accent)] text-[var(--accent)]" />{defaultProvider?.name || "尚未配置"}</div>
+            <div className="mt-1 text-[10px] text-[var(--subtle)]">新建视频节点时自动使用</div>
+          </div>
+          <div className="panel rounded-2xl p-4">
+            <div className="text-[10px] uppercase tracking-[0.12em] text-[var(--subtle)]">配置档案</div>
+            <div className="mt-2 text-2xl font-semibold">{providers.length}</div>
+            <div className="mt-1 text-[10px] text-[var(--subtle)]">可独立编辑、复制和排序</div>
+          </div>
+          <div className="panel rounded-2xl p-4">
+            <div className="text-[10px] uppercase tracking-[0.12em] text-[var(--subtle)]">可用模型</div>
+            <div className="mt-2 text-2xl font-semibold">{totalModels}</div>
+            <div className="mt-1 text-[10px] text-[var(--subtle)]">来自所有配置的模型目录</div>
           </div>
         </div>
 
-        {providers.length ? (
+        <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex gap-1 overflow-x-auto rounded-xl border border-white/[0.075] bg-white/[0.018] p-1">
+            {PROVIDER_CATEGORIES.map((item) => (
+              <button key={item.id} onClick={() => setCategory(item.id)} className={cn("h-8 shrink-0 rounded-lg px-3 text-xs transition", category === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="relative w-full lg:max-w-sm">
+            <Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--subtle)]" />
+            <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="搜索配置或模型 ID" className="pl-9" />
+          </div>
+        </div>
+
+        {filteredProviders.length ? (
           <div className="grid gap-3 md:grid-cols-2">
-            {providers.map((provider) => {
+            {filteredProviders.map((provider, index) => {
               const meta = KIND_META[provider.kind];
-              const defaultModel = String(provider.config.defaultModel || "");
+              const models = getProviderModels(provider.config);
+              const defaultModel = String(provider.config.defaultModel || models[0]?.id || "");
               return (
-                <article key={provider.id} className="panel group rounded-2xl p-5">
+                <article key={provider.id} className={cn("panel group rounded-2xl p-5 transition", provider.isDefault && "border-[var(--accent)]/25 bg-[linear-gradient(135deg,rgba(198,255,74,.035),rgba(255,255,255,.008))]")}>
                   <div className="flex items-start gap-4">
-                    <div
-                      className="grid size-11 shrink-0 place-items-center rounded-xl border text-sm font-semibold"
-                      style={{
-                        borderColor: `${meta.color}26`,
-                        background: `${meta.color}0d`,
-                        color: meta.color
-                      }}
-                    >
+                    <div className="grid size-11 shrink-0 place-items-center rounded-xl border text-sm font-semibold" style={{ borderColor: `${meta.color}26`, background: `${meta.color}0f`, color: meta.color }}>
                       {provider.kind === "custom" ? <Webhook className="size-5" /> : provider.name.slice(0, 1).toUpperCase()}
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <h2 className="truncate text-sm font-medium">{provider.name}</h2>
-                        <Badge className="badge-success"><LockKeyhole className="size-2.5" /> 已加密</Badge>
+                        {provider.isDefault ? <Badge className="badge-running"><Star className="size-2.5 fill-current" /> 默认</Badge> : null}
+                        <Badge className="badge-neutral">{CATEGORY_LABEL[provider.category] || provider.category}</Badge>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--subtle)]">{meta.label}</div>
+                      <div className="mt-1 text-[10px] text-[var(--subtle)]">{meta.label} · {models.length} 个模型</div>
                     </div>
-                    <Button variant="ghost" size="icon" className="size-8" onClick={() => openEdit(provider)}>
-                      <Settings2 className="size-3.5" />
-                    </Button>
-                  </div>
-                  <div className="mt-5 space-y-2 rounded-xl border border-white/[0.06] bg-black/15 p-3 text-[10px]">
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[var(--subtle)]">默认模型</span>
-                      <span className="truncate font-mono text-[var(--muted)]">{defaultModel || "在节点中填写"}</span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[var(--subtle)]">Base URL</span>
-                      <span className="truncate font-mono text-[var(--muted)]">{provider.baseUrl || "官方默认"}</span>
-                    </div>
-                    <div className="flex justify-between gap-4">
-                      <span className="text-[var(--subtle)]">更新时间</span>
-                      <span className="text-[var(--muted)]">{formatDate(provider.updatedAt, true)}</span>
+                    <div className="flex items-center gap-1">
+                      <button onClick={() => void moveProvider(provider, -1)} disabled={index === 0} className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white disabled:opacity-20" title="上移"><ChevronUp className="size-3.5" /></button>
+                      <button onClick={() => void moveProvider(provider, 1)} disabled={index === filteredProviders.length - 1} className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white disabled:opacity-20" title="下移"><ChevronDown className="size-3.5" /></button>
                     </div>
                   </div>
-                  <div className="mt-4 flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1.5 text-[10px] text-[var(--subtle)]">
-                      <CircleDot className="size-2.5 text-[var(--success)]" />
-                      可用于工作流节点
-                    </span>
-                    <Button
-                      variant={deleteId === provider.id ? "danger" : "ghost"}
-                      size="sm"
-                      onClick={() => void remove(provider)}
-                    >
-                      <Trash2 className="size-3" />
-                      {deleteId === provider.id ? "再次点击确认" : "删除"}
-                    </Button>
+
+                  {provider.notes ? <p className="mt-4 line-clamp-2 text-[11px] leading-5 text-[var(--muted)]">{provider.notes}</p> : null}
+
+                  <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-black/15 p-3 text-[10px]">
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">默认模型</span><span className="truncate font-mono text-[var(--muted)]">{defaultModel || "未设置"}</span></div>
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">Base URL</span><span className="truncate font-mono text-[var(--muted)]">{provider.baseUrl || "官方默认"}</span></div>
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">密钥</span><span className="inline-flex items-center gap-1 text-[var(--success)]"><LockKeyhole className="size-2.5" /> {provider.hasSecret ? "已加密" : "未设置"}</span></div>
+                  </div>
+
+                  {models.length ? (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {models.slice(0, 3).map((model) => <span key={model.id} className="rounded-md border border-white/[0.06] bg-white/[0.025] px-2 py-1 text-[9px] text-[var(--muted)]">{model.name}</span>)}
+                      {models.length > 3 ? <span className="px-1 py-1 text-[9px] text-[var(--subtle)]">+{models.length - 3}</span> : null}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-4 flex items-center justify-between border-t border-white/[0.055] pt-3">
+                    <button onClick={() => void setDefault(provider)} className={cn("inline-flex items-center gap-1.5 text-[10px] transition", provider.isDefault ? "text-[var(--accent)]" : "text-[var(--subtle)] hover:text-white")}>
+                      <CircleDot className="size-3" />{provider.isDefault ? "当前默认配置" : "设为默认"}
+                    </button>
+                    <div className="flex items-center gap-1">
+                      <Button variant="ghost" size="icon" className="size-8" onClick={() => void duplicateProvider(provider)} title="复制配置"><Copy className="size-3.5" /></Button>
+                      <Button variant="ghost" size="icon" className="size-8" onClick={() => openEdit(provider)} title="编辑"><Pencil className="size-3.5" /></Button>
+                      <Button variant={deleteId === provider.id ? "danger" : "ghost"} size="sm" className="h-8" onClick={() => void remove(provider)}>{deleteId === provider.id ? "确认删除" : <Trash2 className="size-3.5" />}</Button>
+                    </div>
                   </div>
                 </article>
               );
             })}
           </div>
         ) : (
-          <div className="panel grid min-h-[340px] place-items-center rounded-2xl text-center">
+          <div className="panel grid min-h-[380px] place-items-center rounded-2xl text-center">
             <div className="max-w-md p-8">
-              <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl border border-white/[0.08] bg-white/[0.025]">
-                <Box className="size-5 text-[var(--subtle)]" />
-              </div>
-              <h2 className="text-sm font-medium">还没有连接模型</h2>
-              <p className="mt-2 text-xs leading-5 text-[var(--subtle)]">
-                添加一个视频模型 API。NovaFlow 会处理创建任务、轮询状态和下载产出。
-              </p>
-              <Button className="mt-5" onClick={openCreate}><Plus className="size-4" /> 连接第一个模型</Button>
+              <div className="mx-auto mb-4 grid size-14 place-items-center rounded-2xl border border-white/[0.08] bg-white/[0.025]"><Box className="size-5 text-[var(--subtle)]" /></div>
+              <h2 className="text-sm font-medium">{providers.length ? "没有匹配的配置" : "从预设创建第一份模型配置"}</h2>
+              <p className="mt-2 text-xs leading-5 text-[var(--subtle)]">预设会自动填写协议、端点和模型目录，通常只需要补充 API Key。</p>
+              <Button className="mt-5" onClick={openCreate}><Plus className="size-4" /> 添加模型配置</Button>
             </div>
           </div>
         )}
 
-        <section className="mt-8 grid gap-4 lg:grid-cols-[1fr_.8fr]">
-          <div className="panel rounded-2xl p-5">
-            <div className="flex items-center gap-2">
-              <Webhook className="size-4 text-[var(--accent)]" />
-              <h2 className="text-sm font-medium">自定义 API 协议</h2>
-            </div>
-            <p className="mt-2 text-[11px] leading-5 text-[var(--muted)]">
-              自定义服务通过 JSON 模板描述创建任务、状态轮询和结果提取。支持 <code className="rounded bg-white/[0.06] px-1 font-mono text-[10px]">{`{{prompt}}`}</code>、
-              <code className="ml-1 rounded bg-white/[0.06] px-1 font-mono text-[10px]">{`{{imageUrl}}`}</code>、
-              <code className="ml-1 rounded bg-white/[0.06] px-1 font-mono text-[10px]">{`{{model}}`}</code>、
-              <code className="ml-1 rounded bg-white/[0.06] px-1 font-mono text-[10px]">{`{{duration}}`}</code> 等变量。
-              可通过 <code className="rounded bg-white/[0.06] px-1 font-mono text-[10px]">usagePath</code> 提取模型返回的 Token 用量。
-            </p>
-            <Button variant="secondary" size="sm" className="mt-4" onClick={() => void copySample()}>
-              <Copy className="size-3.5" /> 复制配置模板
-            </Button>
-          </div>
-          <div className="rounded-2xl border border-white/[0.065] bg-[#0b0d10] p-5">
-            <div className="mb-3 flex items-center gap-2 text-[10px] uppercase tracking-[0.12em] text-[var(--subtle)]">
-              <KeyRound className="size-3" /> Runtime flow
-            </div>
-            <div className="space-y-3 text-[11px]">
-              {[
-                ["01", "创建任务", "POST createUrl"],
-                ["02", "轮询状态", "GET statusUrl + {{id}}"],
-                ["03", "提取结果", "resultUrlPath"],
-                ["04", "持久化", "下载并登记资产"]
-              ].map(([index, title, code]) => (
-                <div key={index} className="flex items-center gap-3">
-                  <span className="font-mono text-[9px] text-[var(--accent)]">{index}</span>
-                  <span className="flex-1 text-[var(--muted)]">{title}</span>
-                  <span className="font-mono text-[9px] text-[var(--subtle)]">{code}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
+        <div className="mt-6 rounded-2xl border border-white/[0.065] bg-white/[0.018] p-5 text-[11px] leading-5 text-[var(--subtle)]">
+          <ShieldCheck className="mr-1 inline size-3.5 text-[var(--success)]" />
+          配置参考 CC Switch 的 Provider Profile 方案：预设模板负责协议和端点，配置档案负责密钥与模型目录，默认配置可在不改动工作流的情况下切换；API Key 仍使用 AES-256-GCM 加密存储。
+        </div>
       </div>
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl">
-          <DialogTitle>{form.id ? "编辑模型服务" : "连接模型服务"}</DialogTitle>
-          <DialogDescription>凭据仅用于服务端调用，保存后不会再次显示。</DialogDescription>
-          <div className="mt-6 space-y-5">
-            <div>
-              <div className="mb-2 text-xs font-medium text-[var(--muted-strong)]">服务类型</div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {(Object.keys(KIND_META) as ProviderKind[]).map((kind) => (
-                  <button
-                    key={kind}
-                    onClick={() => changeKind(kind)}
-                    className={cn(
-                      "relative rounded-xl border p-3 text-left transition",
-                      form.kind === kind
-                        ? "border-[var(--accent)]/40 bg-[var(--accent)]/[0.04]"
-                        : "border-white/[0.075] bg-white/[0.018] hover:border-white/[0.14]"
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-medium">{KIND_META[kind].label}</span>
-                      {form.kind === kind ? <Check className="size-3.5 text-[var(--accent)]" /> : <ChevronRight className="size-3.5 text-[var(--subtle)]" />}
+      <Dialog open={open} onOpenChange={(value) => { setOpen(value); if (!value) setStep("preset"); }}>
+        <DialogContent className={step === "preset" ? "max-w-4xl" : "max-w-3xl"}>
+          {step === "preset" ? (
+            <>
+              <DialogTitle>选择配置预设</DialogTitle>
+              <DialogDescription>像 CC Switch 一样先选官方或模型预设，再填写密钥。找不到合适项时使用自定义 HTTP。</DialogDescription>
+              <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex gap-1 overflow-x-auto">
+                  {PROVIDER_CATEGORIES.map((item) => <button key={item.id} onClick={() => setPresetCategory(item.id)} className={cn("h-8 shrink-0 rounded-lg px-3 text-xs transition", presetCategory === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>{item.label}</button>)}
+                </div>
+                <div className="relative sm:w-64"><Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--subtle)]" /><Input value={presetSearch} onChange={(event) => setPresetSearch(event.target.value)} placeholder="搜索预设或模型" className="pl-9" /></div>
+              </div>
+              <div className="scrollbar-thin mt-4 grid max-h-[58vh] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+                {presets.map((item) => (
+                  <button key={item.id} onClick={() => choosePreset(item)} className="group relative rounded-xl border border-white/[0.075] bg-white/[0.018] p-4 text-left transition hover:border-[var(--accent)]/35 hover:bg-white/[0.035]">
+                    <div className="flex items-start gap-3">
+                      <div className="grid size-9 shrink-0 place-items-center rounded-lg text-xs font-semibold" style={{ background: `${item.color}12`, color: item.color }}>{item.shortName.slice(0, 1)}</div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2"><span className="text-xs font-medium">{item.name}</span><Badge className="badge-neutral">{CATEGORY_LABEL[item.category]}</Badge></div>
+                        <p className="mt-1.5 text-[10px] leading-4 text-[var(--subtle)]">{item.description}</p>
+                        <div className="mt-2 flex items-center gap-2 text-[9px] text-[var(--subtle)]"><span>{item.kind}</span><span>·</span><span>{item.models.length} 个模型</span>{item.category === "custom" ? <span>· 自定义协议</span> : null}</div>
+                      </div>
+                      <ChevronRight className="mt-2 size-4 text-[var(--subtle)] transition group-hover:translate-x-0.5 group-hover:text-[var(--accent)]" />
                     </div>
-                    <div className="mt-1.5 text-[10px] leading-4 text-[var(--subtle)]">{KIND_META[kind].description}</div>
                   </button>
                 ))}
               </div>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="显示名称">
-                <Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="例如：fal 生产账号" />
-              </Field>
-              <Field label="Base URL" hint="留空使用官方">
-                <Input value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })} placeholder={form.kind === "custom" ? "可选" : "官方默认"} />
-              </Field>
-            </div>
-            <Field label={form.id ? "API Key" : "API Key"} hint={form.id ? "留空保持不变" : "必填"}>
-              <Input
-                type="password"
-                value={form.apiKey}
-                onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
-                placeholder={editing?.hasSecret ? "••••••••••••••••（已保存）" : "输入服务商 API Key"}
-                autoComplete="new-password"
-              />
-            </Field>
-            <Field label="高级配置（JSON）" hint="fieldMap / 轮询 / 自定义 API">
-              <Textarea
-                value={form.configText}
-                onChange={(event) => setForm({ ...form, configText: event.target.value })}
-                className="min-h-56 font-mono text-[11px] leading-5"
-                spellCheck={false}
-              />
-            </Field>
-            <div className="flex justify-end gap-2 border-t border-white/[0.065] pt-5">
-              <Button variant="ghost" onClick={() => setOpen(false)}>取消</Button>
-              <Button onClick={() => void save()} disabled={saving}>
-                {saving ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}
-                {form.id ? "保存更改" : "保存并连接"}
-              </Button>
-            </div>
-          </div>
+            </>
+          ) : (
+            <>
+              <div className="mb-2 flex items-center justify-between">
+                <div>
+                  <DialogTitle>{form.id ? "编辑模型配置" : "配置档案"}</DialogTitle>
+                  <DialogDescription>{preset ? preset.description : "自定义模型服务配置"}</DialogDescription>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => setStep("preset")}><ArrowLeft className="size-3.5" /> 更换预设</Button>
+              </div>
+              {preset ? <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><div className="grid size-8 place-items-center rounded-lg text-xs font-semibold" style={{ background: `${preset.color}12`, color: preset.color }}>{preset.shortName.slice(0, 1)}</div><div className="flex-1"><div className="text-xs font-medium">{preset.name}</div><div className="text-[9px] text-[var(--subtle)]">{preset.kind} · {preset.baseUrl || "自定义端点"}</div></div>{preset.websiteUrl ? <a href={preset.websiteUrl} target="_blank" rel="noreferrer" className="text-[var(--subtle)] hover:text-white"><ExternalLink className="size-3.5" /></a> : null}</div> : null}
+
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <Field label="配置名称"><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="例如：fal 生产账号" /></Field>
+                <Field label="Base URL" hint="可被预设覆盖"><Input value={form.baseUrl} onChange={(event) => setForm({ ...form, baseUrl: event.target.value })} placeholder={form.kind === "custom" ? "自定义协议中配置" : "官方默认"} /></Field>
+                <Field label="API Key" hint={form.id ? "留空保持不变" : "必填"}><div className="relative"><KeyRound className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--subtle)]" /><Input type="password" value={form.apiKey} onChange={(event) => setForm({ ...form, apiKey: event.target.value })} placeholder={form.id ? "••••••••（已保存）" : "输入服务商 API Key"} className="pl-9" /></div></Field>
+                <Field label="默认模型"><Select value={form.defaultModel} onChange={(event) => setForm({ ...form, defaultModel: event.target.value })}><option value="">请选择</option>{form.models.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}{form.defaultModel && !form.models.some((model) => model.id === form.defaultModel) ? <option value={form.defaultModel}>{form.defaultModel}</option> : null}</Select></Field>
+                <Field label="备注" className="sm:col-span-2"><Input value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="账号、套餐、用途或额度说明" /></Field>
+              </div>
+
+              <div className="mt-5">
+                <div className="mb-2 flex items-center justify-between"><div><div className="text-xs font-medium text-[var(--muted-strong)]">模型目录</div><div className="mt-0.5 text-[9px] text-[var(--subtle)]">节点中会显示这些模型名称和默认参数</div></div><Button variant="secondary" size="sm" onClick={() => setForm({ ...form, models: [...form.models, { id: "", name: "", mode: "both", defaultDuration: 5, aspectRatio: "16:9", resolution: "720p" }] })}><Plus className="size-3" /> 添加模型</Button></div>
+                <div className="scrollbar-thin max-h-[32vh] space-y-2 overflow-y-auto pr-1">
+                  {form.models.map((model, index) => (
+                    <div key={index} className="rounded-xl border border-white/[0.065] bg-white/[0.018] p-3">
+                      <div className="flex items-center gap-2">
+                        <Input value={model.id} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, id: event.target.value } : item) })} placeholder="模型 ID，例如 fal-ai/..." className="font-mono text-[10px]" />
+                        <button onClick={() => setForm({ ...form, models: form.models.filter((_, i) => i !== index) })} className="grid size-8 shrink-0 place-items-center rounded-lg text-[var(--subtle)] hover:bg-red-500/[0.08] hover:text-red-400"><X className="size-3.5" /></button>
+                      </div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        <Input value={model.name} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, name: event.target.value } : item) })} placeholder="显示名称" />
+                        <Select value={model.mode || "both"} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, mode: event.target.value as ProviderModel["mode"] } : item) })}><option value="both">文生 + 图生</option><option value="text-to-video">文生视频</option><option value="image-to-video">图生视频</option></Select>
+                        <Input type="number" min={1} max={60} value={model.defaultDuration || 5} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, defaultDuration: Number(event.target.value) } : item) })} placeholder="秒" />
+                        <button onClick={() => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, recommended: !item.recommended } : item) })} className={cn("rounded-xl border px-2 text-[10px] transition", model.recommended ? "border-[var(--accent)]/25 bg-[var(--accent)]/[0.05] text-[var(--accent)]" : "border-white/[0.08] text-[var(--subtle)]")}><Star className={cn("mr-1 inline size-3", model.recommended && "fill-current")} />推荐</button>
+                      </div>
+                    </div>
+                  ))}
+                  {!form.models.length ? <div className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] text-[var(--subtle)]">暂无模型，可从节点中手动输入模型 ID，或添加模型档案。</div> : null}
+                </div>
+              </div>
+
+              <div className="mt-5"><Field label="高级配置（JSON）" hint="fieldMap / 轮询 / 自定义 API"><Textarea value={form.configText} onChange={(event) => setForm({ ...form, configText: event.target.value })} className="min-h-40 font-mono text-[10px] leading-5" spellCheck={false} /></Field></div>
+              <label className="mt-4 flex cursor-pointer items-center gap-2 text-[11px] text-[var(--muted)]"><input type="checkbox" checked={form.isDefault} onChange={(event) => setForm({ ...form, isDefault: event.target.checked })} className="size-3.5 accent-[var(--accent)]" />保存后设为默认模型配置</label>
+
+              <div className="mt-5 flex justify-end gap-2 border-t border-white/[0.065] pt-5">
+                <Button variant="ghost" onClick={() => setOpen(false)}>取消</Button>
+                <Button onClick={() => void saveProvider()} disabled={saving}>{saving ? <LoaderCircle className="size-4 animate-spin" /> : <Check className="size-4" />}{form.id ? "保存配置" : "添加配置"}</Button>
+              </div>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </>

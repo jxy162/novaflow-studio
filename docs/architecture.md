@@ -35,8 +35,12 @@ Web 与 Worker 使用同一镜像，不同 command。
 ### providers
 
 - `kind`: `fal | replicate | runway | custom`
-- `config`: 非敏感配置，如默认模型、字段映射、轮询参数
+- `config`: 非敏感配置，如预设 ID、模型目录、字段映射、轮询参数
 - `secret_ciphertext`: AES-256-GCM 加密后的 API Key
+- `is_default`: 全局唯一的默认 Provider Profile
+- `category` / `notes` / `sort_index`: 分类、备注和手动排序
+
+Provider Profile 参考 CC Switch：预设模板负责协议与端点，配置档案负责凭据和模型目录。复制档案不会暴露明文密钥，节点侧通过默认档案或显式选择决定运行使用哪一份配置。
 
 ### workflows
 

@@ -31,7 +31,7 @@ const WORKSPACE_NAV = [
 const ADMIN_NAV = [
   { href: "/admin", label: "管理后台", icon: ShieldCheck },
   { href: "/admin/users", label: "用户管理", icon: Users },
-  { href: "/settings/providers", label: "模型服务", icon: Boxes }
+  { href: "/settings/providers", label: "模型配置", icon: Boxes }
 ];
 
 export function AppShell({ user, children }: { user: SessionUser; children: React.ReactNode }) {

@@ -42,6 +42,10 @@ export default async function StudioPage({ params }: { params: Promise<{ id: str
     baseUrl: row.base_url,
     config: row.config,
     hasSecret: Boolean(row.secret_ciphertext),
+    isDefault: Boolean(row.is_default),
+    notes: row.notes || "",
+    category: row.category || "custom",
+    sortIndex: Number(row.sort_index || 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }));

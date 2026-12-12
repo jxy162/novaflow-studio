@@ -374,6 +374,21 @@ function StudioEditor({
     pushHistory(true);
     const id = `${type}-${Date.now().toString(36)}`;
     const center = position || screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
+    const config = structuredClone(DEFAULT_CONFIG[type]);
+    if (type === "video") {
+      const preferred = providers.find((item) => item.isDefault) || providers[0];
+      if (preferred) {
+        const models = Array.isArray(preferred.config.models) ? (preferred.config.models as Array<Record<string, unknown>>) : [];
+        const defaultModel = String(
+          preferred.config.defaultModel ||
+            models.find((model) => model.recommended)?.id ||
+            models[0]?.id ||
+            ""
+        );
+        config.providerId = preferred.id;
+        config.model = defaultModel;
+      }
+    }
     const node: StudioNode = {
       id,
       type,
@@ -381,7 +396,7 @@ function StudioEditor({
       style: { width: NODE_WIDTH },
       data: {
         label: NODE_DEFINITIONS[type].label,
-        config: structuredClone(DEFAULT_CONFIG[type]),
+        config,
         nodeType: type,
         runStatus: "idle"
       }

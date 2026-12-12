@@ -44,8 +44,23 @@ export type ProviderPublic = {
   baseUrl: string | null;
   config: Record<string, unknown>;
   hasSecret: boolean;
+  isDefault: boolean;
+  notes: string;
+  category: string;
+  sortIndex: number;
   createdAt: string;
   updatedAt: string;
+};
+
+export type ProviderModel = {
+  id: string;
+  name: string;
+  mode?: "text-to-video" | "image-to-video" | "both";
+  description?: string;
+  defaultDuration?: number;
+  aspectRatio?: string;
+  resolution?: string;
+  recommended?: boolean;
 };
 
 export type AssetRecord = {

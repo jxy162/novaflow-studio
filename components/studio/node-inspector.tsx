@@ -19,7 +19,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/primitives";
 import { NODE_DEFINITIONS } from "@/lib/workflow";
-import type { ProviderPublic } from "@/lib/types";
+import { getProviderModels } from "@/lib/provider-presets";
+import type { ProviderPublic, ProviderModel } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { StudioAsset, StudioNode } from "./types";
 
@@ -318,24 +319,49 @@ function VideoFields({
 }) {
   const providerId = String(config.providerId || "");
   const provider = providers.find((item) => item.id === providerId);
+  const providerModels = getProviderModels(provider?.config);
+  const currentModelId = String(config.model || "");
+  const currentInCatalog = providerModels.some((model) => model.id === currentModelId);
+  const [manualModel, setManualModel] = useState(providerModels.length === 0 || Boolean(currentModelId && !currentInCatalog));
+
+  useEffect(() => {
+    setManualModel(providerModels.length === 0 || Boolean(currentModelId && !currentInCatalog));
+    // Reset the input mode only when switching provider profile.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [providerId]);
+
+  function applyModel(model: ProviderModel) {
+    onChange({
+      model: model.id,
+      ...(model.defaultDuration ? { duration: model.defaultDuration } : {}),
+      ...(model.aspectRatio ? { aspectRatio: model.aspectRatio } : {}),
+      ...(model.resolution ? { resolution: model.resolution } : {})
+    });
+  }
 
   return (
     <>
-      <Field label="模型服务">
+      <Field label="模型服务" hint={provider?.isDefault ? "默认配置" : undefined}>
         <Select
           value={providerId}
           onChange={(event) => {
             const next = providers.find((item) => item.id === event.target.value);
-            const defaultModel = String(next?.config?.defaultModel || "");
+            const models = getProviderModels(next?.config);
+            const defaultId = String(next?.config?.defaultModel || models.find((model) => model.recommended)?.id || models[0]?.id || "");
+            const selected = models.find((model) => model.id === defaultId);
+            setManualModel(models.length === 0);
             onChange({
               providerId: event.target.value,
-              ...(!config.model && defaultModel ? { model: defaultModel } : {})
+              model: defaultId,
+              ...(selected?.defaultDuration ? { duration: selected.defaultDuration } : {}),
+              ...(selected?.aspectRatio ? { aspectRatio: selected.aspectRatio } : {}),
+              ...(selected?.resolution ? { resolution: selected.resolution } : {})
             });
           }}
         >
           <option value="">选择模型服务</option>
           {providers.map((item) => (
-            <option key={item.id} value={item.id}>{item.name}</option>
+            <option key={item.id} value={item.id}>{item.name}{item.isDefault ? "（默认）" : ""}</option>
           ))}
         </Select>
       </Field>
@@ -345,13 +371,42 @@ function VideoFields({
           <ExternalLink className="size-3" />
         </Link>
       ) : null}
-      <Field label="模型 ID" hint={provider ? provider.kind : "provider model id"}>
-        <Input
-          value={String(config.model || "")}
-          onChange={(event) => onChange({ model: event.target.value })}
-          placeholder="例如 fal-ai/kling-video/..."
-          className="font-mono text-[11px]"
-        />
+      <Field label="模型" hint={provider ? `${provider.kind} · 模型目录` : "provider model id"}>
+        {providerModels.length && !manualModel ? (
+          <Select
+            value={currentInCatalog ? currentModelId : ""}
+            onChange={(event) => {
+              if (event.target.value === "__custom__") {
+                setManualModel(true);
+                return;
+              }
+              const selected = providerModels.find((model) => model.id === event.target.value);
+              if (selected) applyModel(selected);
+            }}
+          >
+            <option value="">选择模型</option>
+            {providerModels.map((model) => (
+              <option key={model.id} value={model.id}>
+                {model.name}{model.mode === "image-to-video" ? " · 图生视频" : model.mode === "text-to-video" ? " · 文生视频" : " · 文生/图生"}
+              </option>
+            ))}
+            <option value="__custom__">手动输入模型 ID…</option>
+          </Select>
+        ) : (
+          <div className="space-y-2">
+            <Input
+              value={currentModelId}
+              onChange={(event) => onChange({ model: event.target.value })}
+              placeholder="例如 fal-ai/kling-video/..."
+              className="font-mono text-[11px]"
+            />
+            {providerModels.length ? (
+              <button type="button" onClick={() => setManualModel(false)} className="text-[9px] text-[var(--accent)]">
+                返回模型目录
+              </button>
+            ) : null}
+          </div>
+        )}
       </Field>
       <Field label="提示词覆盖" hint="可选">
         <Textarea
