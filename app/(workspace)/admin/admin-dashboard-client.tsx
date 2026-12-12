@@ -113,7 +113,7 @@ export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Sna
               <item.icon className={cn("size-4 text-[var(--subtle)]", item.label === "执行中" && snapshot.stats.running > 0 && "animate-spin text-[var(--accent)]")} />
             </div>
             <div className="mt-4 text-2xl font-semibold tracking-[-0.04em]">{item.value}</div>
-            <div className="mt-1 text-[9px] text-[var(--subtle)]">{item.note}</div>
+            <div className="mt-1 text-[10px] text-[var(--muted)]">{item.note}</div>
           </div>
         ))}
       </section>
@@ -126,7 +126,7 @@ export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Sna
             <div><h2 className="text-sm font-medium">实时队列</h2><p className="mt-1 text-[11px] text-[var(--subtle)]">每 4 秒刷新一次</p></div>
             <Badge className={snapshot.stats.running ? "badge-running" : "badge-neutral"}>{snapshot.stats.queued + snapshot.stats.running} 个任务</Badge>
           </div>
-          <div className="hidden grid-cols-[1.1fr_.8fr_.5fr_.55fr] gap-4 border-b border-white/[0.05] px-5 py-2.5 text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)] md:grid">
+          <div className="hidden grid-cols-[1.1fr_.8fr_.5fr_.55fr] gap-4 border-b border-white/[0.05] px-5 py-2.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--muted)] md:grid">
             <span>工作流 / 用户</span><span>状态</span><span>等待</span><span>进度</span>
           </div>
           <div className="divide-y divide-white/[0.045]">
@@ -134,12 +134,12 @@ export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Sna
               <div key={run.id} className="grid gap-3 px-5 py-4 md:grid-cols-[1.1fr_.8fr_.5fr_.55fr] md:items-center">
                 <div className="min-w-0">
                   <div className="truncate text-xs font-medium">{run.workflow_name}</div>
-                  <div className="mt-1 text-[9px] text-[var(--subtle)]">@{run.username} · {formatDate(run.created_at, true)}</div>
+                  <div className="mt-1 text-[10px] text-[var(--muted)]">@{run.username} · {formatDate(run.created_at, true)}</div>
                 </div>
                 <Badge className={statusClass(run.status)}>{statusLabel(run.status)}</Badge>
                 <div className="inline-flex items-center gap-1 text-[10px] text-[var(--muted)]"><Timer className="size-3 text-[var(--subtle)]" />{durationText(run.queued_seconds)}</div>
                 <div>
-                  <div className="mb-1 flex items-center justify-between text-[9px] text-[var(--subtle)]"><span>{run.progress}%</span><span>{run.current_node_id || "—"}</span></div>
+                  <div className="mb-1 flex items-center justify-between text-[10px] text-[var(--muted)]"><span>{run.progress}%</span><span>{run.current_node_id || "—"}</span></div>
                   <div className="h-1 overflow-hidden rounded-full bg-white/[0.06]"><div className="h-full rounded-full bg-[var(--accent)] transition-all" style={{ width: `${run.progress}%` }} /></div>
                 </div>
               </div>
@@ -155,7 +155,7 @@ export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Sna
               <div key={user.id} className="flex items-center gap-3 px-5 py-3.5">
                 <span className="w-4 font-mono text-[10px] text-[var(--subtle)]">{index + 1}</span>
                 <div className="grid size-7 place-items-center rounded-full bg-white/[0.05] text-[10px] font-medium">{user.username.slice(0, 1).toUpperCase()}</div>
-                <div className="min-w-0 flex-1"><div className="truncate text-xs font-medium">{user.username}</div><div className="text-[9px] text-[var(--subtle)]">{user.runs} 次生成</div></div>
+                <div className="min-w-0 flex-1"><div className="truncate text-xs font-medium">{user.username}</div><div className="text-[10px] text-[var(--muted)]">{user.runs} 次生成</div></div>
                 <span className="text-[10px] text-[var(--muted)]">{Number(user.tokens).toLocaleString("zh-CN")}</span>
               </div>
             ))}
@@ -171,17 +171,17 @@ export function AdminDashboardClient({ initialSnapshot }: { initialSnapshot: Sna
             <option value="all">全部状态</option><option value="succeeded">已完成</option><option value="failed">失败</option><option value="cancelled">已取消</option>
           </Select>
         </div>
-        <div className="hidden grid-cols-[1.2fr_.6fr_.7fr_.55fr_.55fr_.6fr] gap-4 border-b border-white/[0.05] px-5 py-2.5 text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)] md:grid">
+        <div className="hidden grid-cols-[1.2fr_.6fr_.7fr_.55fr_.55fr_.6fr] gap-4 border-b border-white/[0.05] px-5 py-2.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--muted)] md:grid">
           <span>工作流 / 用户</span><span>状态</span><span>Tokens</span><span>来源</span><span>时间</span><span>Run ID</span>
         </div>
         <div className="divide-y divide-white/[0.045]">
           {history.map((run) => (
             <div key={run.id} className="grid gap-2 px-5 py-3.5 md:grid-cols-[1.2fr_.6fr_.7fr_.55fr_.55fr_.6fr] md:items-center md:gap-4">
-              <div className="min-w-0"><div className="truncate text-xs font-medium">{run.workflow_name}</div><div className="mt-0.5 text-[9px] text-[var(--subtle)]">@{run.username}</div></div>
+              <div className="min-w-0"><div className="truncate text-xs font-medium">{run.workflow_name}</div><div className="mt-0.5 text-[10px] text-[var(--muted)]">@{run.username}</div></div>
               <Badge className={statusClass(run.status)}>{statusLabel(run.status)}</Badge>
               <div className="text-[10px] text-[var(--muted)]">{Number(run.total_tokens || 0).toLocaleString("zh-CN")} <span className="text-[var(--subtle)]">({Number(run.prompt_tokens || 0)} + {Number(run.completion_tokens || 0)})</span></div>
-              <span className="text-[9px] text-[var(--subtle)]">{tokenSourceLabel(run.token_source)}</span>
-              <span className="text-[9px] text-[var(--subtle)]">{formatDate(run.created_at, true)}</span>
+              <span className="text-[10px] text-[var(--muted)]">{tokenSourceLabel(run.token_source)}</span>
+              <span className="text-[10px] text-[var(--muted)]">{formatDate(run.created_at, true)}</span>
               <span className="truncate font-mono text-[8px] text-[var(--subtle)]">{run.id.slice(0, 8)}</span>
             </div>
           ))}

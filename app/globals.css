@@ -6,12 +6,12 @@
   --bg-elevated: #0e1013;
   --panel: #121419;
   --panel-2: #171a20;
-  --line: rgba(255, 255, 255, 0.075);
-  --line-strong: rgba(255, 255, 255, 0.13);
+  --line: rgba(255, 255, 255, 0.09);
+  --line-strong: rgba(255, 255, 255, 0.16);
   --text: #f2f3ef;
-  --muted: #9297a1;
-  --muted-strong: #b9bec7;
-  --subtle: #626873;
+  --muted: #aab0ba;
+  --muted-strong: #d0d4db;
+  --subtle: #858c98;
   --accent: #c6ff4a;
   --violet: #b692ff;
   --cyan: #56cfe1;
@@ -118,4 +118,28 @@ button { cursor: pointer; }
 .react-flow__node {
   border: 0;
   background: transparent;
+}
+
+.select-chevron {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23aab0ba' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 13px;
+  padding-right: 2rem;
+  color-scheme: dark;
+}
+
+.select-chevron option {
+  color: #f2f3ef;
+  background: #15181e;
+}
+
+.control-tab {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+input[type="number"] {
+  color-scheme: dark;
 }

@@ -135,7 +135,7 @@ export function ImageSourceFields({
                 {selectedAsset ? "资产库" : config.url ? "URL" : "未设置"}
               </span>
             </div>
-            <div className="mt-1 truncate text-[9px] text-[var(--subtle)]">{sourceLabel}</div>
+            <div className="mt-1 truncate text-[10px] text-[var(--muted)]" title={sourceLabel}>{sourceLabel}</div>
           </div>
           {selectedAsset || config.url ? (
             <button onClick={() => onChange({ assetId: "", url: "" })} className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white" title="清除图片">
@@ -147,7 +147,7 @@ export function ImageSourceFields({
 
       <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.07] bg-white/[0.018] p-1">
         {TABS.map((item) => (
-          <button key={item.id} onClick={() => setTab(item.id)} className={cn("inline-flex h-8 items-center justify-center gap-1 rounded-lg text-[9px] transition", tab === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>
+          <button key={item.id} onClick={() => setTab(item.id)} className={cn("inline-flex h-9 min-w-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 text-[10px] font-medium transition", tab === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>
             <item.icon className="size-3" />{item.label}
           </button>
         ))}
@@ -165,7 +165,7 @@ export function ImageSourceFields({
               {busy ? <LoaderCircle className="size-5 animate-spin text-[var(--accent)]" /> : <UploadCloud className="size-5 text-[var(--subtle)]" />}
             </div>
             <div className="text-[11px] font-medium">拖放图片到这里</div>
-            <p className="mt-1 text-[9px] text-[var(--subtle)]">JPG、PNG、WebP、GIF；也可从剪贴板粘贴</p>
+            <p className="mt-1 text-[10px] text-[var(--muted)]">JPG、PNG、WebP、GIF；也可从剪贴板粘贴</p>
             <div className="mt-4 flex justify-center gap-2">
               <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()} disabled={busy}><ImagePlus className="size-3" /> 选择文件</Button>
               <Button variant="ghost" size="sm" onClick={() => void pasteFromClipboard()} disabled={busy}><ClipboardPaste className="size-3" /> 剪贴板</Button>
@@ -209,7 +209,7 @@ export function ImageSourceFields({
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={asset.thumbnailUrl || asset.url} alt={asset.name} className="size-full object-cover" />
                   {config.assetId === asset.id ? <span className="absolute right-1.5 top-1.5 grid size-4 place-items-center rounded-full bg-[var(--accent)] text-black"><Check className="size-2.5" /></span> : null}
-                  <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/75 to-transparent px-1.5 pb-1 pt-4 text-[8px] text-white/70">{asset.name}</span>
+                  <span className="absolute inset-x-0 bottom-0 truncate bg-gradient-to-t from-black/75 to-transparent px-1.5 pb-1 pt-4 text-[9px] text-white/80">{asset.name}</span>
                 </button>
               ))}
             </div>
@@ -232,7 +232,7 @@ export function ImageSourceFields({
         </div>
       ) : null}
 
-      <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3 text-[9px] leading-4 text-[var(--subtle)]">
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3 text-[10px] leading-5 text-[var(--muted)]">
         也可以把「视频抽帧」等图片输出节点连接到当前图片输入端口，作为工作流内部图片来源。
       </div>
     </div>

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useMemo, useState } from "react";
 import {
@@ -413,7 +413,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
         <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex gap-1 overflow-x-auto rounded-xl border border-white/[0.075] bg-white/[0.018] p-1">
             {PROVIDER_CATEGORIES.map((item) => (
-              <button key={item.id} onClick={() => setCategory(item.id)} className={cn("h-8 shrink-0 rounded-lg px-3 text-xs transition", category === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>
+              <button key={item.id} onClick={() => setCategory(item.id)} className={cn("h-9 shrink-0 whitespace-nowrap rounded-lg px-3 text-[11px] font-medium transition", category === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>
                 {item.label}
               </button>
             ))}
@@ -456,16 +456,16 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                   {provider.notes ? <p className="mt-4 line-clamp-2 text-[11px] leading-5 text-[var(--muted)]">{provider.notes}</p> : null}
 
                   <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-black/15 p-3 text-[10px]">
-                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">默认模型</span><span className="truncate font-mono text-[var(--muted)]">{defaultModel || "未设置"}</span></div>
-                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">Base URL</span><span className="truncate font-mono text-[var(--muted)]">{provider.baseUrl || "官方默认"}</span></div>
-                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">模型列表</span><span className="truncate font-mono text-[var(--muted)]">{modelsUrl || "服务商默认 /models"}</span></div>
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">默认模型</span><span className="truncate font-mono text-[var(--muted-strong)]" title={defaultModel || "未设置"}>{defaultModel || "未设置"}</span></div>
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">Base URL</span><span className="truncate font-mono text-[var(--muted-strong)]" title={provider.baseUrl || "官方默认"}>{provider.baseUrl || "官方默认"}</span></div>
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">模型列表</span><span className="truncate font-mono text-[var(--muted-strong)]" title={modelsUrl || "服务商默认 /models"}>{modelsUrl || "服务商默认 /models"}</span></div>
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">密钥</span><span className="inline-flex items-center gap-1 text-[var(--success)]"><LockKeyhole className="size-2.5" /> {provider.hasSecret ? "已加密" : "未设置"}</span></div>
                   </div>
 
                   {models.length ? (
                     <div className="mt-3 flex flex-wrap gap-1.5">
-                      {models.slice(0, 3).map((model) => <span key={model.id} className="rounded-md border border-white/[0.06] bg-white/[0.025] px-2 py-1 text-[9px] text-[var(--muted)]">{model.name}</span>)}
-                      {models.length > 3 ? <span className="px-1 py-1 text-[9px] text-[var(--subtle)]">+{models.length - 3}</span> : null}
+                      {models.slice(0, 3).map((model) => <span key={model.id} className="rounded-md border border-white/[0.06] bg-white/[0.025] px-2 py-1 text-[10px] text-[var(--muted-strong)]" title={model.id}>{model.name}</span>)}
+                      {models.length > 3 ? <span className="px-1 py-1 text-[10px] text-[var(--muted)]">+{models.length - 3}</span> : null}
                     </div>
                   ) : null}
 
@@ -508,7 +508,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
               <DialogDescription>像 CC Switch 一样先选官方或模型预设，再填写密钥。找不到合适项时使用自定义 HTTP。</DialogDescription>
               <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex gap-1 overflow-x-auto">
-                  {PROVIDER_CATEGORIES.map((item) => <button key={item.id} onClick={() => setPresetCategory(item.id)} className={cn("h-8 shrink-0 rounded-lg px-3 text-xs transition", presetCategory === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>{item.label}</button>)}
+                  {PROVIDER_CATEGORIES.map((item) => <button key={item.id} onClick={() => setPresetCategory(item.id)} className={cn("h-9 shrink-0 whitespace-nowrap rounded-lg px-3 text-[11px] font-medium transition", presetCategory === item.id ? "bg-white/[0.09] text-white" : "text-[var(--subtle)] hover:text-white")}>{item.label}</button>)}
                 </div>
                 <div className="relative sm:w-64"><Search className="absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-[var(--subtle)]" /><Input value={presetSearch} onChange={(event) => setPresetSearch(event.target.value)} placeholder="搜索预设或模型" className="pl-9" /></div>
               </div>
@@ -520,7 +520,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2"><span className="text-xs font-medium">{item.name}</span><Badge className="badge-neutral">{CATEGORY_LABEL[item.category]}</Badge></div>
                         <p className="mt-1.5 text-[10px] leading-4 text-[var(--subtle)]">{item.description}</p>
-                        <div className="mt-2 flex items-center gap-2 text-[9px] text-[var(--subtle)]"><span>{item.kind}</span><span>·</span><span>{item.models.length} 个模型</span>{item.category === "custom" ? <span>· 自定义协议</span> : null}</div>
+                        <div className="mt-2 flex items-center gap-2 text-[10px] text-[var(--muted)]"><span>{item.kind}</span><span>·</span><span>{item.models.length} 个模型</span>{item.category === "custom" ? <span>· 自定义协议</span> : null}</div>
                       </div>
                       <ChevronRight className="mt-2 size-4 text-[var(--subtle)] transition group-hover:translate-x-0.5 group-hover:text-[var(--accent)]" />
                     </div>
@@ -537,7 +537,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => setStep("preset")}><ArrowLeft className="size-3.5" /> 更换预设</Button>
               </div>
-              {preset ? <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><div className="grid size-8 place-items-center rounded-lg text-xs font-semibold" style={{ background: `${preset.color}12`, color: preset.color }}>{preset.shortName.slice(0, 1)}</div><div className="flex-1"><div className="text-xs font-medium">{preset.name}</div><div className="text-[9px] text-[var(--subtle)]">{preset.kind} · {preset.baseUrl || "自定义端点"}</div></div>{preset.websiteUrl ? <a href={preset.websiteUrl} target="_blank" rel="noreferrer" className="text-[var(--subtle)] hover:text-white"><ExternalLink className="size-3.5" /></a> : null}</div> : null}
+              {preset ? <div className="mt-4 flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3"><div className="grid size-8 place-items-center rounded-lg text-xs font-semibold" style={{ background: `${preset.color}12`, color: preset.color }}>{preset.shortName.slice(0, 1)}</div><div className="flex-1"><div className="text-xs font-medium">{preset.name}</div><div className="text-[10px] text-[var(--muted)]">{preset.kind} · {preset.baseUrl || "自定义端点"}</div></div>{preset.websiteUrl ? <a href={preset.websiteUrl} target="_blank" rel="noreferrer" className="text-[var(--subtle)] hover:text-white"><ExternalLink className="size-3.5" /></a> : null}</div> : null}
 
               <div className="mt-5 grid gap-4 sm:grid-cols-2">
                 <Field label="配置名称"><Input value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder="例如：fal 生产账号" /></Field>
@@ -551,7 +551,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
 
               <div className="mt-5">
                 <div className="mb-2 flex items-center justify-between gap-3">
-                  <div><div className="text-xs font-medium text-[var(--muted-strong)]">模型目录</div><div className="mt-0.5 text-[9px] text-[var(--subtle)]">可从服务商实时拉取，再选择导入档案</div></div>
+                  <div><div className="text-xs font-medium text-[var(--muted-strong)]">模型目录</div><div className="mt-0.5 text-[10px] text-[var(--muted)]">可从服务商实时拉取，再选择导入档案</div></div>
                   <div className="flex gap-2">
                     <Button variant="secondary" size="sm" onClick={() => void fetchRemoteModels()} disabled={discovering}>{discovering ? <LoaderCircle className="size-3 animate-spin" /> : <Webhook className="size-3" />}拉取模型列表</Button>
                     <Button variant="subtle" size="sm" onClick={() => setForm({ ...form, models: [...form.models, { id: "", name: "", mode: "both", defaultDuration: 5, aspectRatio: "16:9", resolution: "720p" }] })}><Plus className="size-3" /> 手动添加</Button>

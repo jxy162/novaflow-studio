@@ -68,7 +68,7 @@ export function StudioFlowNode({ data, selected }: NodeProps<StudioNode>) {
         </div>
         <div className="min-w-0 flex-1">
           <div className="truncate text-[12px] font-medium leading-4">{data.label}</div>
-          <div className="mt-0.5 text-[8px] uppercase tracking-[0.14em] text-[var(--subtle)]">
+          <div className="mt-0.5 text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)]">
             {definition.label}
           </div>
         </div>
@@ -97,9 +97,9 @@ export function StudioFlowNode({ data, selected }: NodeProps<StudioNode>) {
       </div>
 
       <div className="relative h-[96px] px-3.5 py-3">
-        <p className="line-clamp-2 text-[10px] leading-[15px] text-[var(--muted)]">{summary}</p>
+        <p className="line-clamp-2 text-[11px] leading-[16px] text-[var(--muted-strong)]">{summary}</p>
         {data.nodeType === "video" && typeof config.duration !== "undefined" ? (
-          <div className="absolute bottom-3 left-3.5 flex items-center gap-2 text-[9px] text-[var(--subtle)]">
+          <div className="absolute bottom-3 left-3.5 flex items-center gap-2 text-[10px] text-[var(--muted)]">
             <span className="inline-flex items-center gap-1"><Timer className="size-2.5" /> {String(config.duration)}s</span>
             <span>·</span>
             <span>{String(config.aspectRatio || "16:9")}</span>
@@ -114,7 +114,7 @@ export function StudioFlowNode({ data, selected }: NodeProps<StudioNode>) {
         {definition.inputs.map((port, index) => (
           <div
             key={port.id}
-            className="absolute left-3 text-[8px] uppercase tracking-[0.1em] text-[var(--subtle)]"
+            className="absolute left-3 text-[9px] uppercase tracking-[0.08em] text-[var(--muted)]"
             style={{ top: 62 + index * 21 }}
           >
             {port.label}
@@ -123,7 +123,7 @@ export function StudioFlowNode({ data, selected }: NodeProps<StudioNode>) {
         {definition.outputs.map((port, index) => (
           <div
             key={port.id}
-            className="absolute right-3 text-[8px] uppercase tracking-[0.1em] text-[var(--subtle)]"
+            className="absolute right-3 text-[9px] uppercase tracking-[0.08em] text-[var(--muted)]"
             style={{ top: 62 + index * 21 }}
           >
             {port.label}

@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
 import {
@@ -160,7 +160,7 @@ export function AdminUsersClient({ initialUsers, currentUserId }: { initialUsers
       </div>
 
       <div className="panel overflow-hidden rounded-2xl">
-        <div className="hidden grid-cols-[1.35fr_.55fr_.5fr_.8fr_.65fr_.45fr] gap-4 border-b border-white/[0.065] px-5 py-3 text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)] lg:grid">
+        <div className="hidden grid-cols-[1.35fr_.55fr_.5fr_.8fr_.65fr_.45fr] gap-4 border-b border-white/[0.065] px-5 py-3 text-[10px] font-semibold uppercase tracking-[0.1em] text-[var(--muted)] lg:grid">
           <span>用户</span><span>角色</span><span>状态</span><span>Token 用量 / 配额</span><span>内容</span><span>操作</span>
         </div>
         <div className="divide-y divide-white/[0.05]">
@@ -180,15 +180,15 @@ export function AdminUsersClient({ initialUsers, currentUserId }: { initialUsers
                 <Badge className={user.role === "admin" ? "badge-running" : "badge-neutral"}>{user.role === "admin" ? <><ShieldCheck className="size-2.5" /> 管理员</> : <><UserRound className="size-2.5" /> 用户</>}</Badge>
                 <Badge className={user.is_active ? "badge-success" : "badge-danger"}>{user.is_active ? "启用" : "停用"}</Badge>
                 <div>
-                  <div className="flex justify-between text-[9px] text-[var(--subtle)]"><span>{used.toLocaleString("zh-CN")}</span><span>{limit > 0 ? limit.toLocaleString("zh-CN") : "不限"}</span></div>
+                  <div className="flex justify-between text-[10px] text-[var(--muted)]"><span>{used.toLocaleString("zh-CN")}</span><span>{limit > 0 ? limit.toLocaleString("zh-CN") : "不限"}</span></div>
                   <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-white/[0.06]"><div className={cn("h-full rounded-full", percent >= 90 ? "bg-[var(--danger)]" : "bg-[var(--accent)]")} style={{ width: `${percent}%` }} /></div>
-                  <div className="mt-1 text-[8px] text-[var(--subtle)]">本月 {Number(user.month_tokens || 0).toLocaleString("zh-CN")}</div>
+                  <div className="mt-1 text-[9px] text-[var(--muted)]">本月 {Number(user.month_tokens || 0).toLocaleString("zh-CN")}</div>
                 </div>
-                <div className="text-[9px] text-[var(--subtle)]">{user.workflows} 工作流<br />{user.runs} 次运行 · {user.active_runs} 活跃</div>
+                <div className="text-[10px] text-[var(--muted)]">{user.workflows} 工作流<br />{user.runs} 次运行 · {user.active_runs} 活跃</div>
                 <div className="flex justify-end gap-1">
                   <Button variant="ghost" size="icon" className="size-8" onClick={() => openEdit(user)} title="编辑用户"><Pencil className="size-3.5" /></Button>
                 </div>
-                <div className="text-[8px] text-[var(--subtle)] lg:hidden">最近登录：{user.last_login_at ? formatDate(user.last_login_at, true) : "从未"}</div>
+                <div className="text-[10px] text-[var(--muted)] lg:hidden">最近登录：{user.last_login_at ? formatDate(user.last_login_at, true) : "从未"}</div>
               </div>
             );
           })}
