@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Clapperboard,
@@ -23,6 +23,7 @@ import { getProviderModels } from "@/lib/provider-presets";
 import type { ProviderPublic, ProviderModel } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { StudioAsset, StudioNode } from "./types";
+import { ImageSourceFields } from "./image-input-fields";
 
 const ICONS = {
   prompt: Type,
@@ -128,7 +129,7 @@ export function NodeInspector({
         ) : null}
 
         {node.data.nodeType === "imageInput" ? (
-          <ImageInputFields
+          <ImageSourceFields
             config={config}
             assets={assets}
             onChange={onChange}
@@ -209,102 +210,6 @@ export function NodeInspector({
         ) : null}
       </div>
     </div>
-  );
-}
-
-function ImageInputFields({
-  config,
-  assets,
-  onChange,
-  onAssetAdded
-}: {
-  config: Record<string, unknown>;
-  assets: StudioAsset[];
-  onChange: (patch: Record<string, unknown>) => void;
-  onAssetAdded: (asset: StudioAsset) => void;
-}) {
-  const fileRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
-  const images = assets.filter((asset) => asset.kind === "image");
-  const selected = images.find((asset) => asset.id === config.assetId);
-
-  async function upload(file: File) {
-    setUploading(true);
-    try {
-      const form = new FormData();
-      form.append("file", file);
-      const response = await fetch("/api/assets/upload", { method: "POST", body: form });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || "上传失败");
-      onAssetAdded(data.asset);
-      onChange({ assetId: data.asset.id, url: "" });
-      toast.success("图片已上传");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "上传失败");
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  return (
-    <>
-      <div>
-        <div className="mb-2 flex items-center justify-between">
-          <span className="text-xs font-medium text-[var(--muted-strong)]">图片素材</span>
-          <button onClick={() => fileRef.current?.click()} className="inline-flex items-center gap-1 text-[10px] text-[var(--accent)]">
-            {uploading ? <LoaderCircle className="size-3 animate-spin" /> : <UploadCloud className="size-3" />}
-            上传
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            hidden
-            accept="image/*"
-            onChange={(event) => event.target.files?.[0] && void upload(event.target.files[0])}
-          />
-        </div>
-        <button
-          onClick={() => fileRef.current?.click()}
-          className={cn(
-            "relative grid aspect-[4/3] w-full place-items-center overflow-hidden rounded-xl border border-dashed bg-black/20 transition",
-            selected ? "border-white/[0.1]" : "border-white/[0.1] hover:border-[var(--accent)]/35"
-          )}
-        >
-          {selected ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={selected.thumbnailUrl || selected.url} alt={selected.name} className="size-full object-cover" />
-          ) : (
-            <span className="text-center">
-              <ImagePlus className="mx-auto mb-2 size-5 text-[var(--subtle)]" />
-              <span className="block text-[10px] text-[var(--subtle)]">点击上传参考图</span>
-            </span>
-          )}
-        </button>
-      </div>
-      <Field label="从资产库选择">
-        <Select
-          value={String(config.assetId || "")}
-          onChange={(event) => onChange({ assetId: event.target.value, url: "" })}
-        >
-          <option value="">不使用本地素材</option>
-          {images.map((asset) => (
-            <option key={asset.id} value={asset.id}>{asset.name}</option>
-          ))}
-        </Select>
-      </Field>
-      <div className="flex items-center gap-3">
-        <div className="h-px flex-1 bg-white/[0.06]" />
-        <span className="text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)]">或</span>
-        <div className="h-px flex-1 bg-white/[0.06]" />
-      </div>
-      <Field label="远程图片 URL" hint="需公网可访问">
-        <Input
-          value={String(config.url || "")}
-          onChange={(event) => onChange({ url: event.target.value, assetId: "" })}
-          placeholder="https://..."
-        />
-      </Field>
-    </>
   );
 }
 

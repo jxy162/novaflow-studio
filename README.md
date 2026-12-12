@@ -5,7 +5,7 @@
 > 设计参考了 ReUI 的现代组件质感与 LibTV 的创作工作台信息架构，但代码、交互和执行引擎均为独立实现。
 ![NovaFlow Studio 工作流编辑器](docs/studio.png)
 
-<p align="center"><a href="docs/provider-profiles.png">模型配置</a> · <a href="docs/provider-presets.png">配置预设</a> · <a href="docs/provider-model-discovery.png">拉取模型列表</a> · <a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
+<p align="center"><a href="docs/provider-profiles.png">模型配置</a> · <a href="docs/provider-presets.png">配置预设</a> · <a href="docs/provider-model-discovery.png">拉取模型列表</a> · <a href="docs/image-input-sources.png">多来源图片输入</a> · <a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
 
 ## 核心能力
 
@@ -17,6 +17,7 @@
 - **媒体处理**：ffmpeg 视频拼接、抽帧、缩略图；支持视频 Range 播放。
 - **生产基础设施**：AES-256-GCM 密钥加密、HttpOnly 会话、Docker Compose、健康检查、持久卷、CI。
 - **完整资产管理**：上传、浏览、预览、下载、删除参考图与生成结果。
+- **多来源图片输入**：支持文件上传、拖拽、剪贴板、资产库、互联网 URL、Data URL/Base64，并可把远程图片转存为签名资产。
 - **多用户与权限**：用户名注册、登录、账号启停、管理员/普通用户角色、数据归属隔离。
 - **Token 统计与配额**：优先读取模型 API 返回的 Token；未返回时透明估算，并支持账号配额。
 - **管理员后台**：实时队列、全局生成历史、Token 排行、用户管理和 GitHub 风格活跃度热力图。
@@ -103,7 +104,7 @@ docker compose up -d --force-recreate web worker
 ## 节点类型
 
 - **文本提示**：可引用运行输入变量，如 `{{input.style}}`。
-- **图片输入**：本地资产或公网 URL。
+- **图片输入**：本地上传、拖拽/剪贴板、资产库、公网 URL、Data URL/Base64；URL 可直用或导入资产库。
 - **视频生成**：选择模型服务、模型 ID、时长、画幅、分辨率、seed 等。
 - **视频拼接**：ffmpeg 统一尺寸与帧率后顺序拼接。
 - **视频抽帧**：按时间点输出 JPG。
