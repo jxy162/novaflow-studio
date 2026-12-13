@@ -1,11 +1,12 @@
-﻿import { execFile } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { unlink } from "node:fs/promises";
+import { mkdir, stat, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
+import sharp from "sharp";
 import { createAsset, getAsset } from "../lib/assets";
 import { env } from "../lib/env";
 import {
@@ -19,15 +20,18 @@ import {
   safeStoragePath
 } from "../lib/media";
 import { assertSafeOutboundUrl } from "../lib/providers/http";
-import { generateVideo, getProvider } from "../lib/providers";
+import { generateImage, generateVideo, getProvider } from "../lib/providers";
+import { ensureConfiguredStorage, type StorageSettings } from "../lib/storage";
 import type { AssetRecord, WorkflowGraph, WorkflowNode } from "../lib/types";
 import { GraphSchema, executionPlan } from "../lib/workflow";
 import { estimateGenerationTokens, mergeUsage, type TokenUsage } from "../lib/token-usage";
 
 const execFileAsync = promisify(execFile);
 
+type MediaKind = "image" | "video" | "audio";
+
 type MediaValue = {
-  kind: "image" | "video";
+  kind: MediaKind;
   assetId: string;
   storagePath: string;
   mimeType: string;
@@ -41,6 +45,8 @@ type NodeValue = {
   image?: MediaValue;
   imageList?: MediaValue[];
   videos?: MediaValue[];
+  audio?: MediaValue;
+  audioList?: MediaValue[];
   raw?: unknown;
   usage?: TokenUsage;
 };
@@ -59,7 +65,12 @@ export class CancelledError extends Error {
   }
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+let activeStorage: StorageSettings | null = null;
+
+async function storage() {
+  if (!activeStorage) activeStorage = await ensureConfiguredStorage();
+  return activeStorage;
+}
 
 async function emit(
   runId: string,
@@ -108,6 +119,15 @@ function configNumber(node: WorkflowNode, key: string) {
   return Number.isFinite(number) ? number : undefined;
 }
 
+function configBoolean(node: WorkflowNode, key: string, fallback = false) {
+  const value = node.data.config[key];
+  return typeof value === "boolean" ? value : fallback;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
 function getByPath(value: unknown, path: string): unknown {
   return path.split(".").reduce<unknown>((current, key) => {
     if (current && typeof current === "object") return (current as Record<string, unknown>)[key];
@@ -136,26 +156,71 @@ function incomingValues(
 
 function toMedia(asset: AssetRecord): MediaValue {
   return {
-    kind: asset.kind === "image" ? "image" : "video",
+    kind: asset.kind === "image" ? "image" : asset.kind === "audio" ? "audio" : "video",
     assetId: asset.id,
     storagePath: asset.storage_path,
     mimeType: asset.mime_type,
     publicUrl: publicAssetUrl({ id: asset.id, storage_path: asset.storage_path }),
-    localPath: safeStoragePath(asset.storage_path),
+    localPath: safeStoragePath(asset.storage_path, asset.storage_root),
     name: asset.name
   };
 }
 
-function safeFilename(name: string) {
-  return name.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 90) || "video";
+async function readableAsset(id: string, run: RunRow) {
+  const asset = await getAsset(id);
+  if (!asset) throw new Error(`资产不存在：${id}`);
+  if (asset.owner_id && run.created_by && asset.owner_id !== run.created_by) {
+    const { query } = await import("../lib/db");
+    const access = await query(
+      `SELECT 1
+         FROM workflows w
+        WHERE w.id = $1
+          AND (
+            w.created_by = $2
+            OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = w.team_id AND tm.user_id = $2)
+            OR EXISTS (SELECT 1 FROM workflow_collaborators wc WHERE wc.workflow_id = w.id AND wc.user_id = $2)
+          )`,
+      [run.workflow_id, asset.owner_id]
+    );
+    if (!access.rowCount) throw new Error(`没有权限使用该资产：${asset.name}`);
+  }
+  return asset;
 }
 
-async function downloadGeneratedVideo(
+function safeFilename(name: string) {
+  return name.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 90) || "media";
+}
+
+function mediaLabel(kind: MediaKind) {
+  return kind === "video" ? "videos" : kind === "image" ? "images" : "audio";
+}
+
+async function metadataForFile(fullPath: string, kind: MediaKind) {
+  if (kind === "image") {
+    const info = await sharp(fullPath).metadata();
+    return {
+      width: info.width ?? null,
+      height: info.height ?? null,
+      durationSeconds: null,
+      hasAudio: false
+    };
+  }
+  const info = await probeMedia(fullPath);
+  return {
+    width: info.width,
+    height: info.height,
+    durationSeconds: info.durationSeconds,
+    hasAudio: info.hasAudio
+  };
+}
+
+async function downloadGeneratedMedia(
   run: RunRow,
   node: WorkflowNode,
   url: string,
   index: number,
   providerName: string,
+  expectedKind: MediaKind,
   signal?: AbortSignal
 ) {
   const target = await assertSafeOutboundUrl(url);
@@ -165,26 +230,34 @@ async function downloadGeneratedVideo(
     signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
     headers: { "User-Agent": "NovaFlow-Studio/1.0" }
   });
-  if (!response.ok || !response.body) throw new Error(`Could not download generated video: HTTP ${response.status}`);
-  const contentType = (response.headers.get("content-type") || "video/mp4").split(";")[0].trim();
+  if (!response.ok || !response.body) throw new Error(`Could not download generated ${expectedKind}: HTTP ${response.status}`);
+  const contentType = (response.headers.get("content-type") || "").split(";")[0].trim();
   const kind = mediaKind(contentType);
-  if (kind !== "video") {
-    throw new Error(`Provider returned ${contentType}, expected a video file`);
+  if (kind !== expectedKind && contentType !== "application/octet-stream") {
+    throw new Error(`Provider returned ${contentType || "unknown content type"}, expected ${expectedKind}`);
   }
   const maxBytes = env().MAX_DOWNLOAD_MB * 1024 * 1024;
   const declared = Number(response.headers.get("content-length") || 0);
-  if (declared > maxBytes) throw new Error(`Generated video exceeds MAX_DOWNLOAD_MB (${env().MAX_DOWNLOAD_MB} MB)`);
+  if (declared > maxBytes) throw new Error(`Generated file exceeds MAX_DOWNLOAD_MB (${env().MAX_DOWNLOAD_MB} MB)`);
 
-  await ensureStorage();
-  const extension = extensionFor(contentType, "", url);
-  const relativePath = `generated/${randomUUID()}${extension}`;
-  const fullPath = safeStoragePath(relativePath);
+  const settings = await storage();
+  const folder = mediaLabel(expectedKind);
+  const relativeFolder = `${folder}/${randomUUID()}`;
+  const guessedExtension = extensionFor(contentType || `${expectedKind}/${expectedKind === "image" ? "png" : "mp4"}`, "", url);
+  const extension = guessedExtension === ".bin"
+    ? expectedKind === "video" ? ".mp4" : expectedKind === "image" ? ".png" : ".mp3"
+    : guessedExtension;
+  const relativePath = `${relativeFolder}${extension}`;
+  const fullPath = safeStoragePath(relativePath, settings.generatedDir);
+  await mkdir(resolve(settings.generatedDir, folder), { recursive: true });
+  await mkdir(resolve(settings.generatedDir, "thumbnails"), { recursive: true });
+
   let bytes = 0;
   const limiter = new Transform({
     transform(chunk: Buffer, _encoding, callback) {
       bytes += chunk.length;
       if (bytes > maxBytes) {
-        callback(new Error(`Generated video exceeds MAX_DOWNLOAD_MB (${env().MAX_DOWNLOAD_MB} MB)`));
+        callback(new Error(`Generated file exceeds MAX_DOWNLOAD_MB (${env().MAX_DOWNLOAD_MB} MB)`));
       } else {
         callback(null, chunk);
       }
@@ -197,81 +270,409 @@ async function downloadGeneratedVideo(
     throw error;
   }
 
-  const probed = await probeMedia(fullPath);
-  const thumbnailPath = `thumbnails/${randomUUID()}.jpg`;
-  const thumb = await createVideoThumbnail(fullPath, thumbnailPath);
+  const probed = await metadataForFile(fullPath, expectedKind);
+  let thumbnailPath: string | null = null;
+  if (expectedKind === "video") {
+    const candidate = `thumbnails/${randomUUID()}.jpg`;
+    thumbnailPath = await createVideoThumbnail(fullPath, candidate, 0.5, settings.generatedDir);
+  } else if (expectedKind === "image") {
+    const candidate = `thumbnails/${randomUUID()}.webp`;
+    try {
+      await sharp(fullPath)
+        .rotate()
+        .resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true })
+        .webp({ quality: 82 })
+        .toFile(safeStoragePath(candidate, settings.generatedDir));
+      thumbnailPath = candidate;
+    } catch {
+      thumbnailPath = null;
+    }
+  }
+
   const baseName = safeFilename(`${run.workflow_name}-${nodeLabel(node)}-${index + 1}`);
   const asset = await createAsset({
-    kind: "video",
-    name: `${baseName}.mp4`,
+    kind: expectedKind,
+    name: `${baseName}${extension}`,
     storagePath: relativePath,
-    mimeType: contentType,
+    mimeType: contentType && contentType !== "application/octet-stream" ? contentType : expectedKind === "image" ? "image/png" : expectedKind === "video" ? "video/mp4" : "audio/mpeg",
     sizeBytes: bytes,
     width: probed.width,
     height: probed.height,
     durationSeconds: probed.durationSeconds,
     source: providerName,
-    thumbnailPath: thumb,
+    thumbnailPath,
     runId: run.id,
     ownerId: run.created_by,
-    metadata: { provider: providerName, sourceUrl: url }
+    storageRoot: settings.generatedDir,
+    metadata: { provider: providerName, sourceUrl: url, mediaKind: expectedKind }
   });
   return toMedia(asset);
 }
 
-async function createLocalVideoAsset(
+async function createLocalAsset(
   run: RunRow,
   node: WorkflowNode,
   relativePath: string,
   name: string,
+  kind: MediaKind,
   metadata: Record<string, unknown>
 ) {
-  const { stat } = await import("node:fs/promises");
-  const info = await stat(safeStoragePath(relativePath));
-  const probed = await probeMedia(safeStoragePath(relativePath));
-  const thumbnailPath = `thumbnails/${randomUUID()}.jpg`;
-  const thumb = await createVideoThumbnail(safeStoragePath(relativePath), thumbnailPath);
+  const settings = await storage();
+  const fullPath = safeStoragePath(relativePath, settings.generatedDir);
+  const info = await stat(fullPath);
+  const probed = await metadataForFile(fullPath, kind);
+  let thumbnailPath: string | null = null;
+  if (kind === "video") {
+    const candidate = `thumbnails/${randomUUID()}.jpg`;
+    thumbnailPath = await createVideoThumbnail(fullPath, candidate, 0.5, settings.generatedDir);
+  } else if (kind === "image") {
+    const candidate = `thumbnails/${randomUUID()}.webp`;
+    await sharp(fullPath)
+      .rotate()
+      .resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 82 })
+      .toFile(safeStoragePath(candidate, settings.generatedDir));
+    thumbnailPath = candidate;
+  }
   const asset = await createAsset({
-    kind: "video",
+    kind,
     name,
     storagePath: relativePath,
-    mimeType: "video/mp4",
+    mimeType: kind === "video" ? "video/mp4" : kind === "image" ? `image/${relativePath.split(".").pop() === "jpg" ? "jpeg" : relativePath.split(".").pop() || "png"}` : "audio/mpeg",
     sizeBytes: info.size,
     width: probed.width,
     height: probed.height,
     durationSeconds: probed.durationSeconds,
     source: "ffmpeg",
-    thumbnailPath: thumb,
+    thumbnailPath,
     runId: run.id,
     ownerId: run.created_by,
+    storageRoot: settings.generatedDir,
     metadata
   });
   return toMedia(asset);
 }
+function atempoFilter(speed: number) {
+  let remaining = speed;
+  const parts: string[] = [];
+  while (remaining > 2) {
+    parts.push("atempo=2");
+    remaining /= 2;
+  }
+  while (remaining < 0.5) {
+    parts.push("atempo=0.5");
+    remaining /= 0.5;
+  }
+  if (Math.abs(remaining - 1) > 0.001) parts.push(`atempo=${remaining.toFixed(4)}`);
+  return parts.join(",");
+}
 
-async function stitchVideos(
+function colorValue(value: string) {
+  return /^#[0-9a-f]{6}$/i.test(value) ? value : "#000000";
+}
+
+function transitionName(value: string) {
+  const allowed = new Set(["fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight", "slideleft", "slideright", "circleopen", "circleclose"]);
+  return allowed.has(value) ? value : "fade";
+}
+
+async function renderTimeline(
   run: RunRow,
   node: WorkflowNode,
-  videos: MediaValue[]
-): Promise<MediaValue> {
-  if (videos.length < 2) throw new Error("视频拼接节点至少需要两段视频");
-  const width = Math.max(256, configNumber(node, "width") || 1280);
-  const height = Math.max(256, configNumber(node, "height") || 720);
-  const fps = Math.max(12, configNumber(node, "fps") || 24);
-  const outputRelative = `generated/${randomUUID()}.mp4`;
-  const output = safeStoragePath(outputRelative);
+  videos: MediaValue[],
+  music: MediaValue | undefined,
+  mode: "edit" | "stitch"
+) {
+  if (!videos.length) throw new Error(mode === "stitch" ? "视频拼接节点至少需要一段视频" : "视频剪辑节点缺少视频输入");
+
+  const width = Math.round(clamp(configNumber(node, "width") || 1280, 128, 4096));
+  const height = Math.round(clamp(configNumber(node, "height") || 720, 128, 4096));
+  const fps = Math.round(clamp(configNumber(node, "fps") || 24, 6, 60));
+  const fit = configString(node, "fit", "contain");
+  const background = colorValue(configString(node, "background", "#000000")).replace("#", "0x");
+  const audioMode = configString(node, "audioMode", "concat");
+  const transition = configString(node, "transition", "cut");
+  const transitionDuration = clamp(configNumber(node, "transitionDuration") || 0.4, 0.05, 3);
+  const audioVolume = clamp(configNumber(node, "audioVolume") ?? 1, 0, 4);
+  const musicVolume = clamp(configNumber(node, "musicVolume") ?? 0.35, 0, 4);
+  const sampleRate = Math.round(clamp(configNumber(node, "sampleRate") || 48000, 8000, 192000));
+  const channels = Math.round(clamp(configNumber(node, "channels") || 2, 1, 2));
+  const normalizeAudio = configBoolean(node, "normalizeAudio", true);
+  const fadeIn = clamp(configNumber(node, "fadeIn") || 0, 0, 60);
+  const fadeOut = clamp(configNumber(node, "fadeOut") || 0, 0, 60);
+  const videoCodec = configString(node, "videoCodec", "libx264");
+  const preset = configString(node, "preset", "medium");
+  const crf = Math.round(clamp(configNumber(node, "crf") || 18, 0, 51));
+  const pixelFormat = configString(node, "pixelFormat", "yuv420p");
+  const audioCodec = configString(node, "audioCodec", "aac");
+  const audioBitrate = configString(node, "audioBitrate", "192k");
+  const faststart = configBoolean(node, "faststart", true);
+
+  const probes = await Promise.all(videos.map((video) => probeMedia(video.localPath)));
+  const clipConfigs = (Array.isArray(node.data.config.clips) ? node.data.config.clips : [])
+    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item));
+
+  const clipData = videos.map((video, index) => {
+    const clip = clipConfigs[index] || {};
+    const sourceDuration = probes[index].durationSeconds || 5;
+    const trimStart = clamp(Number(clip.trimStart) || 0, 0, Math.max(0, sourceDuration - 0.05));
+    const trimEnd = clip.trimEnd === undefined || clip.trimEnd === "" ? sourceDuration : clamp(Number(clip.trimEnd) || sourceDuration, trimStart + 0.05, sourceDuration);
+    const speed = clamp(Number(clip.speed) || 1, 0.25, 4);
+    const rawVolume = clip.volume === undefined || clip.volume === "" ? (clip.muted ? 0 : 1) : Number(clip.volume);
+    const volume = clamp(Number.isFinite(rawVolume) ? rawVolume : 1, 0, 4) * audioVolume;
+    const duration = Math.max(0.05, (trimEnd - trimStart) / speed);
+    return {
+      video,
+      probe: probes[index],
+      trimStart,
+      trimEnd,
+      speed,
+      volume,
+      muted: Boolean(clip.muted),
+      duration,
+      transition: String(clip.transition || transition),
+      transitionDuration: clamp(Number(clip.transitionDuration) || transitionDuration, 0.05, 3)
+    };
+  });
+
+  const totalDuration = clipData.reduce((sum, clip) => sum + clip.duration, 0);
+  let outputDuration = totalDuration;
+  if (transition !== "cut" && clipData.length > 1) {
+    for (let index = 1; index < clipData.length; index += 1) {
+      outputDuration -= Math.min(clipData[index].transitionDuration, clipData[index - 1].duration / 2, clipData[index].duration / 2);
+    }
+  }
   const args: string[] = ["-y"];
-  for (const video of videos) args.push("-i", video.localPath);
-  const filters = videos.map(
-    (_, index) =>
-      `[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${fps}[v${index}]`
-  );
-  filters.push(`${videos.map((_, index) => `[v${index}]`).join("")}concat=n=${videos.length}:v=1:a=0[outv]`);
+  for (const clip of clipData) args.push("-i", clip.video.localPath);
+  let musicIndex = -1;
+  if (music) {
+    musicIndex = clipData.length;
+    if (configBoolean(node, "musicLoop", true)) args.push("-stream_loop", "-1");
+    args.push("-i", music.localPath);
+  }
+
+  const filters: string[] = [];
+  for (let index = 0; index < clipData.length; index += 1) {
+    const clip = clipData[index];
+    const fitFilter =
+      fit === "cover"
+        ? `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height}`
+        : fit === "stretch"
+          ? `scale=${width}:${height}:flags=lanczos`
+          : `scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${background}`;
+    const speedFilter = Math.abs(clip.speed - 1) < 0.001 ? "setpts=PTS-STARTPTS" : `setpts=(PTS-STARTPTS)/${clip.speed}`;
+    const fadeFilters: string[] = [];
+    const clipFade = configNumber(node, "clipFade");
+    if (clipFade && index === 0) fadeFilters.push(`fade=t=in:st=0:d=${clipFade}`);
+    filters.push(
+      `[${index}:v]trim=start=${clip.trimStart.toFixed(3)}:end=${clip.trimEnd.toFixed(3)},${speedFilter},${fitFilter},setsar=1,fps=${fps},format=yuv420p${fadeFilters.map((item) => `,${item}`).join("")}[v${index}]`
+    );
+  }
+
+  const useTransitions = transition !== "cut" && clipData.length > 1;
+  if (useTransitions) {
+    let current = "v0";
+    let offset = clipData[0].duration;
+    for (let index = 1; index < clipData.length; index += 1) {
+      const clip = clipData[index];
+      const duration = Math.min(clip.transitionDuration, clipData[index - 1].duration / 2, clip.duration / 2);
+      offset -= duration;
+      const out = `x${index}`;
+      filters.push(`[${current}][v${index}]xfade=transition=${transitionName(String(clipData[index - 1].transition || transition))}:duration=${duration.toFixed(3)}:offset=${offset.toFixed(3)}[${out}]`);
+      current = out;
+      offset += clip.duration;
+    }
+    filters.push(`[${current}]null[vout]`);
+  } else {
+    filters.push(`${clipData.map((_, index) => `[v${index}]`).join("")}concat=n=${clipData.length}:v=1:a=0[vout]`);
+  }
+
+  const wantsAudio = audioMode !== "none" || Boolean(music);
+  let audioLabel: string | null = null;
+  const audioFilters: string[] = [];
+  if (wantsAudio) {
+    let currentAudio = "acat";
+    if (audioMode !== "none") {
+      for (let index = 0; index < clipData.length; index += 1) {
+        const clip = clipData[index];
+        if (clip.probe.hasAudio && !clip.muted) {
+          const tempo = atempoFilter(clip.speed);
+          audioFilters.push(
+            `[${index}:a]atrim=start=${clip.trimStart.toFixed(3)}:end=${clip.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo ? `,${tempo}` : ""},volume=${clip.volume},aresample=${sampleRate},aformat=sample_fmts=fltp:channel_layouts=${channels === 1 ? "mono" : "stereo"}[a${index}]`
+          );
+        } else {
+          audioFilters.push(
+            `anullsrc=r=${sampleRate}:cl=${channels === 1 ? "mono" : "stereo"},atrim=0:${clip.duration.toFixed(3)},asetpts=PTS-STARTPTS[a${index}]`
+          );
+        }
+      }
+      if (audioMode === "mix") {
+        audioFilters.push(`${clipData.map((_, index) => `[a${index}]`).join("")}amix=inputs=${clipData.length}:duration=longest:dropout_transition=0[acat]`);
+      } else if (audioMode === "first") {
+        audioFilters.push(`[a0]anull[acat]`);
+      } else {
+        audioFilters.push(`${clipData.map((_, index) => `[a${index}]`).join("")}concat=n=${clipData.length}:v=0:a=1[acat]`);
+      }
+    }
+    if (musicIndex >= 0) {
+      audioFilters.push(
+        `[${musicIndex}:a]atrim=0:${outputDuration.toFixed(3)},asetpts=PTS-STARTPTS,volume=${musicVolume},aresample=${sampleRate},aformat=sample_fmts=fltp:channel_layouts=${channels === 1 ? "mono" : "stereo"}[music]`
+      );
+      if (audioMode === "none") {
+        audioFilters.push(`[music]anull[acat]`);
+      } else {
+        audioFilters.push(`[acat][music]amix=inputs=2:duration=longest:dropout_transition=0,atrim=0:${outputDuration.toFixed(3)}[amixed]`);
+        currentAudio = "amixed";
+      }
+    }
+    if (normalizeAudio) {
+      audioFilters.push(`[${currentAudio}]loudnorm=I=-16:TP=-1.5:LRA=11[anorm]`);
+      currentAudio = "anorm";
+    }
+    if (fadeIn > 0) {
+      audioFilters.push(`[${currentAudio}]afade=t=in:st=0:d=${fadeIn}[afin]`);
+      currentAudio = "afin";
+    }
+    if (fadeOut > 0) {
+      audioFilters.push(`[${currentAudio}]afade=t=out:st=${Math.max(0, outputDuration - fadeOut).toFixed(3)}:d=${fadeOut}[afout]`);
+      currentAudio = "afout";
+    }
+    audioFilters.push(`[${currentAudio}]anull[aout]`);
+    audioLabel = "aout";
+  }
+  filters.push(...audioFilters);
+
+  const relativePath = `videos/${randomUUID()}.mp4`;
+  const settings = await storage();
+  await mkdir(resolve(settings.generatedDir, "videos"), { recursive: true });
+  const output = safeStoragePath(relativePath, settings.generatedDir);
   args.push(
     "-filter_complex",
     filters.join(";"),
     "-map",
-    "[outv]",
+    "[vout]",
+    ...(audioLabel ? ["-map", `[${audioLabel}]`] : []),
+    "-c:v",
+    videoCodec,
+    "-preset",
+    preset,
+    "-crf",
+    String(crf),
+    "-pix_fmt",
+    pixelFormat,
+    ...(audioLabel ? ["-c:a", audioCodec, "-b:a", audioBitrate, "-ar", String(sampleRate), "-ac", String(channels)] : ["-an"]),
+    ...(faststart ? ["-movflags", "+faststart"] : []),
+    output
+  );
+  try {
+    await execFileAsync(ffmpegBinary(), args, { timeout: 60 * 60_000, maxBuffer: 8 * 1024 * 1024 });
+  } catch (error) {
+    await unlink(output).catch(() => undefined);
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`ffmpeg ${mode === "stitch" ? "拼接" : "剪辑"}失败：${message.slice(0, 1600)}`);
+  }
+
+  return createLocalAsset(run, node, relativePath, `${safeFilename(nodeLabel(node))}.mp4`, "video", {
+    operation: mode,
+    inputAssetIds: videos.map((video) => video.assetId),
+    musicAssetId: music?.assetId || null,
+    clipSettings: clipData.map((clip) => ({
+      trimStart: clip.trimStart,
+      trimEnd: clip.trimEnd,
+      speed: clip.speed,
+      volume: clip.volume,
+      muted: clip.muted
+    })),
+    settings: { width, height, fps, fit, transition, audioMode, sampleRate, channels }
+  });
+}
+
+async function applyCameraMotion(run: RunRow, node: WorkflowNode, video: MediaValue) {
+  const settings = await storage();
+  const probe = await probeMedia(video.localPath);
+  const duration = probe.durationSeconds || configNumber(node, "duration") || 5;
+  const fps = Math.round(clamp(configNumber(node, "fps") || 30, 12, 60));
+  const width = Math.round(clamp(probe.width || configNumber(node, "width") || 1280, 128, 4096));
+  const height = Math.round(clamp(probe.height || configNumber(node, "height") || 720, 128, 4096));
+  const preset = configString(node, "preset", "dolly-in");
+  const intensity = clamp(configNumber(node, "intensity") ?? 5, 0, 10) / 10;
+  const frames = Math.max(1, Math.round(duration * fps));
+
+  let startZoom = 1;
+  let endZoom = 1;
+  let startPanX = 0;
+  let endPanX = 0;
+  let startPanY = 0;
+  let endPanY = 0;
+  let shake = 0;
+
+  const keyframes = Array.isArray(node.data.config.keyframes)
+    ? node.data.config.keyframes.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
+    : [];
+  if (keyframes.length >= 2) {
+    const first = keyframes[0];
+    const last = keyframes[keyframes.length - 1];
+    const firstPos = Array.isArray(first.position) ? first.position.map(Number) : [0, 1.6, 5];
+    const lastPos = Array.isArray(last.position) ? last.position.map(Number) : [0, 1.6, 4];
+    const firstTarget = Array.isArray(first.target) ? first.target.map(Number) : [0, 1.2, 0];
+    const lastTarget = Array.isArray(last.target) ? last.target.map(Number) : [0, 1.2, 0];
+    const dist = (pos: number[], target: number[]) => Math.max(0.2, Math.hypot(pos[0] - target[0], pos[1] - target[1], pos[2] - target[2]));
+    const firstDist = dist(firstPos, firstTarget);
+    const lastDist = dist(lastPos, lastTarget);
+    const depth = Math.max(0.2, firstTarget[2] || 1);
+    const rawZoom = clamp(firstDist / lastDist, 0.7, 1.8);
+    if (rawZoom < 1) {
+      startZoom = 1 / rawZoom;
+      endZoom = 1;
+    } else {
+      startZoom = 1;
+      endZoom = rawZoom;
+    }
+    startPanX = clamp((firstTarget[0] - firstPos[0]) / depth, -0.5, 0.5);
+    endPanX = clamp((lastTarget[0] - lastPos[0]) / depth, -0.5, 0.5);
+    startPanY = clamp((firstTarget[1] - firstPos[1]) / depth, -0.5, 0.5);
+    endPanY = clamp((lastTarget[1] - lastPos[1]) / depth, -0.5, 0.5);
+  } else {
+    const side = preset.includes("left") || preset.includes("right") ? 1 : 0;
+    const vertical = preset.includes("up") || preset.includes("down") ? 1 : 0;
+    if (["dolly-in", "zoom-in", "push-in"].includes(preset)) endZoom = 1 + 0.2 * intensity;
+    if (["dolly-out", "zoom-out", "pull-out"].includes(preset)) startZoom = 1 + 0.2 * intensity;
+    if (preset.includes("truck") || preset.includes("pan") || preset.includes("orbit")) {
+      const delta = 0.16 * intensity * side;
+      startPanX = preset.includes("left") ? delta : -delta;
+      endPanX = -startPanX;
+    }
+    if (preset.includes("pedestal") || preset.includes("tilt")) {
+      const delta = 0.12 * intensity * vertical;
+      startPanY = preset.includes("up") ? delta : -delta;
+      endPanY = -startPanY;
+    }
+    if (preset.includes("orbit")) endZoom = 1 + 0.12 * intensity;
+    if (preset === "handheld") {
+      endZoom = 1 + 0.05 * intensity;
+      shake = 0.012 * intensity;
+    }
+  }
+
+  const zExpr = `min(max(1.0+(${(endZoom - startZoom).toFixed(5)})*on/${frames},1.0),2.0)`;
+  const xBase = `(iw-iw/zoom)/2`;
+  const yBase = `(ih-ih/zoom)/2`;
+  const xExpr = `${xBase}+${(startPanX * intensity * 0.8).toFixed(5)}*iw+${((endPanX - startPanX) * intensity * 0.8 * 0.5).toFixed(5)}*iw*on/${frames}`;
+  const yExpr = `${yBase}+${(startPanY * intensity * 0.8).toFixed(5)}*ih+${((endPanY - startPanY) * intensity * 0.8 * 0.5).toFixed(5)}*ih*on/${frames}`;
+  const shakeExpr = shake > 0 ? `+${shake.toFixed(4)}*sin(on/2.7)` : "";
+  const filter = `scale=iw*2:ih*2,zoompan=z='${zExpr}':x='${xExpr}${shakeExpr}':y='${yExpr}${shakeExpr}':d=1:s=${width}x${height}:fps=${fps},format=yuv420p`;
+  const relativePath = `videos/${randomUUID()}.mp4`;
+  await mkdir(resolve(settings.generatedDir, "videos"), { recursive: true });
+  const output = safeStoragePath(relativePath, settings.generatedDir);
+  const args = [
+    "-y",
+    "-i",
+    video.localPath,
+    "-filter_complex",
+    `[0:v]${filter}[vout]`,
+    "-map",
+    "[vout]",
+    ...(probe.hasAudio ? ["-map", "0:a?", "-c:a", "aac", "-b:a", "192k"] : ["-an"]),
     "-c:v",
     "libx264",
     "-preset",
@@ -282,52 +683,42 @@ async function stitchVideos(
     "yuv420p",
     "-movflags",
     "+faststart",
-    "-an",
+    "-t",
+    duration.toFixed(3),
     output
-  );
+  ];
   try {
-    await execFileAsync(ffmpegBinary(), args, { timeout: 45 * 60_000, maxBuffer: 4 * 1024 * 1024 });
+    await execFileAsync(ffmpegBinary(), args, { timeout: 45 * 60_000, maxBuffer: 8 * 1024 * 1024 });
   } catch (error) {
     await unlink(output).catch(() => undefined);
-    const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`ffmpeg 拼接失败：${message.slice(0, 1200)}`);
+    throw new Error(`ffmpeg 运镜渲染失败：${error instanceof Error ? error.message.slice(0, 1600) : String(error)}`);
   }
-  return createLocalVideoAsset(run, node, outputRelative, `${safeFilename(nodeLabel(node))}.mp4`, {
-    operation: "stitch",
-    inputAssetIds: videos.map((video) => video.assetId)
+  return createLocalAsset(run, node, relativePath, `${safeFilename(nodeLabel(node))}.mp4`, "video", {
+    operation: "camera",
+    preset,
+    keyframes,
+    intensity,
+    inputAssetId: video.assetId
   });
 }
 
-async function extractFrame(run: RunRow, node: WorkflowNode, video: MediaValue): Promise<MediaValue> {
-  const timestamp = Math.max(0, configNumber(node, "timestamp") || 0);
-  const relative = `generated/${randomUUID()}.jpg`;
-  const output = safeStoragePath(relative);
-  try {
-    await execFileAsync(
-      ffmpegBinary(),
-      ["-y", "-ss", String(timestamp), "-i", video.localPath, "-frames:v", "1", "-q:v", "2", output],
-      { timeout: 5 * 60_000, maxBuffer: 2 * 1024 * 1024 }
-    );
-  } catch (error) {
-    await unlink(output).catch(() => undefined);
-    throw new Error(`ffmpeg 抽帧失败：${error instanceof Error ? error.message : String(error)}`);
-  }
-  const { stat } = await import("node:fs/promises");
-  const info = await stat(output);
-  const asset = await createAsset({
-    kind: "image",
-    name: `${safeFilename(nodeLabel(node))}.jpg`,
-    storagePath: relative,
-    mimeType: "image/jpeg",
-    sizeBytes: info.size,
-    source: "ffmpeg",
-    runId: run.id,
-    ownerId: run.created_by,
-    metadata: { operation: "extract-frame", timestamp, inputAssetId: video.assetId }
-  });
-  return toMedia(asset);
+async function downloadRemoteAudio(run: RunRow, node: WorkflowNode, url: string) {
+  return downloadGeneratedMedia(run, node, url, 0, "remote-audio", "audio");
 }
 
+async function loadAudioInput(run: RunRow, node: WorkflowNode, outputs: Map<string, NodeValue>) {
+  const direct = incomingValues({ nodes: [], edges: [] }, node.id, "audio", outputs);
+  if (direct.length) return direct[0].audio;
+  const assetId = configString(node, "assetId");
+  if (assetId) {
+    const asset = await readableAsset(assetId, run);
+    if (asset.kind !== "audio") throw new Error("音频输入节点需要选择音频资产");
+    return toMedia(asset);
+  }
+  const url = configString(node, "url");
+  if (url) return downloadRemoteAudio(run, node, url);
+  return undefined;
+}
 async function executeNode(
   run: RunRow,
   node: WorkflowNode,
@@ -344,8 +735,8 @@ async function executeNode(
     const assetId = configString(node, "assetId");
     const url = configString(node, "url");
     if (assetId) {
-      const asset = await getAsset(assetId);
-      if (!asset) throw new Error(`图片资产不存在：${assetId}`);
+      const asset = await readableAsset(assetId, run);
+      if (asset.kind !== "image") throw new Error(`图片资产不存在或类型不正确：${assetId}`);
       return { image: toMedia(asset) };
     }
     if (url) {
@@ -365,31 +756,55 @@ async function executeNode(
     throw new Error("图片输入节点尚未选择素材或填写 URL");
   }
 
-  if (node.type === "video") {
+  if (node.type === "videoInput") {
+    const assetId = configString(node, "assetId");
+    const url = configString(node, "url");
+    let video: MediaValue | undefined;
+    if (assetId) {
+      const asset = await readableAsset(assetId, run);
+      if (asset.kind !== "video") throw new Error("视频输入节点需要选择视频资产");
+      video = toMedia(asset);
+    } else if (url) {
+      video = await downloadGeneratedMedia(run, node, url, 0, "remote-video", "video", signal);
+    }
+    if (!video) throw new Error("视频输入节点尚未选择素材或填写 URL");
+    return { videos: [video], raw: { operation: "video-input" } };
+  }
+
+  if (node.type === "audioInput") {
+    const audio = await loadAudioInput(run, node, outputs);
+    if (!audio) {
+      await emit(run.id, "音频输入未配置，已跳过", "warning", node.id);
+      return {};
+    }
+    return { audio, audioList: [audio] };
+  }
+
+  if (node.type === "imageGen") {
     const providerId = configString(node, "providerId");
     const model = configString(node, "model");
-    if (!providerId) throw new Error("视频生成节点尚未选择模型服务");
-    if (!model) throw new Error("视频生成节点尚未填写模型 ID");
+    if (!providerId) throw new Error("图片生成节点尚未选择模型服务");
+    if (!model) throw new Error("图片生成节点尚未填写模型 ID");
     const promptValues = incomingValues(graph, node.id, "prompt", outputs);
     const imageValues = incomingValues(graph, node.id, "image", outputs);
-    const prompt =
-      promptValues.map((value) => value.text).filter(Boolean).join("\n\n") || configString(node, "prompt");
-    if (!prompt.trim()) throw new Error("视频生成需要提示词输入");
-    const image = imageValues.find((value) => value.image)?.image;
+    const prompt = promptValues.map((value) => value.text).filter(Boolean).join("\n\n") || configString(node, "prompt");
+    if (!prompt.trim()) throw new Error("图片生成需要提示词输入");
+    const reference = imageValues.find((value) => value.image)?.image;
     const extra = node.data.config.extra;
     const providerRow = await getProvider(providerId);
-    const count = Math.max(1, Math.min(4, configNumber(node, "count") || 1));
+    const count = Math.max(1, Math.min(8, configNumber(node, "count") || 1));
     const renderedPrompt = renderPrompt(prompt, run.input);
-    const result = await generateVideo(
+    const result = await generateImage(
       providerRow,
       {
         model,
         prompt: renderedPrompt,
         negativePrompt: configString(node, "negativePrompt") || undefined,
-        imageUrl: image?.publicUrl,
-        duration: configNumber(node, "duration"),
+        imageUrl: reference?.publicUrl,
         aspectRatio: configString(node, "aspectRatio") || undefined,
         resolution: configString(node, "resolution") || undefined,
+        width: configNumber(node, "width"),
+        height: configNumber(node, "height"),
         seed: configNumber(node, "seed"),
         count,
         extra: extra && typeof extra === "object" && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {}
@@ -397,24 +812,84 @@ async function executeNode(
       async (message) => emit(run.id, message, "info", node.id),
       signal
     );
+    const images: MediaValue[] = [];
+    for (let index = 0; index < result.urls.length; index += 1) {
+      images.push(await downloadGeneratedMedia(run, node, result.urls[index], index, providerRow.name, "image", signal));
+    }
+    const usage = result.usage ?? estimateGenerationTokens({ prompt: renderedPrompt, negativePrompt: configString(node, "negativePrompt") || undefined, count });
+    return { image: images[0], imageList: images, raw: result.raw, usage };
+  }
+
+  if (node.type === "video") {
+    const providerId = configString(node, "providerId");
+    const model = configString(node, "model");
+    if (!providerId) throw new Error("视频生成节点尚未选择模型服务");
+    if (!model) throw new Error("视频生成节点尚未填写模型 ID");
+    const promptValues = incomingValues(graph, node.id, "prompt", outputs);
+    const imageValues = incomingValues(graph, node.id, "image", outputs);
+    const prompt = promptValues.map((value) => value.text).filter(Boolean).join("\n\n") || configString(node, "prompt");
+    if (!prompt.trim()) throw new Error("视频生成需要提示词输入");
+    const image = imageValues.find((value) => value.image)?.image;
+    const extra = node.data.config.extra;
+    const providerRow = await getProvider(providerId);
+    const count = Math.max(1, Math.min(4, configNumber(node, "count") || 1));
+    const cameraPreset = configString(node, "cameraPreset", "none");
+    const cameraDescription = configString(node, "cameraDescription");
+    const cameraSuffix =
+      cameraPreset !== "none"
+        ? ` Camera motion: ${cameraPreset}${cameraDescription ? `, ${cameraDescription}` : ""}.`
+        : cameraDescription
+          ? ` ${cameraDescription}`
+          : "";
+    const renderedPrompt = renderPrompt(prompt, run.input);
+    const result = await generateVideo(
+      providerRow,
+      {
+        model,
+        prompt: `${renderedPrompt}${cameraSuffix}`,
+        negativePrompt: configString(node, "negativePrompt") || undefined,
+        imageUrl: image?.publicUrl,
+        duration: configNumber(node, "duration"),
+        aspectRatio: configString(node, "aspectRatio") || undefined,
+        resolution: configString(node, "resolution") || undefined,
+        seed: configNumber(node, "seed"),
+        count,
+        extra: {
+          ...(extra && typeof extra === "object" && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {}),
+          ...(cameraPreset !== "none" ? { camera_motion: cameraPreset, camera_intensity: configNumber(node, "cameraIntensity") || 5 } : {})
+        }
+      },
+      async (message) => emit(run.id, message, "info", node.id),
+      signal
+    );
     const videos: MediaValue[] = [];
     for (let index = 0; index < result.urls.length; index += 1) {
-      videos.push(await downloadGeneratedVideo(run, node, result.urls[index], index, providerRow.name, signal));
+      videos.push(await downloadGeneratedMedia(run, node, result.urls[index], index, providerRow.name, "video", signal));
     }
-    const usage =
-      result.usage ??
-      estimateGenerationTokens({
-        prompt: renderedPrompt,
-        negativePrompt: configString(node, "negativePrompt") || undefined,
-        count
-      });
+    const usage = result.usage ?? estimateGenerationTokens({ prompt: renderedPrompt, negativePrompt: configString(node, "negativePrompt") || undefined, count });
     return { videos, raw: result.raw, usage };
   }
 
-  if (node.type === "stitch") {
+  if (node.type === "edit" || node.type === "stitch") {
     const videos = incomingValues(graph, node.id, "video", outputs).flatMap((value) => value.videos || []);
-    const stitched = await stitchVideos(run, node, videos);
-    return { videos: [stitched], raw: { operation: "stitch" } };
+    let music = incomingValues(graph, node.id, "audio", outputs).find((value) => value.audio)?.audio;
+    const musicAssetId = configString(node, "musicAssetId");
+    if (!music && musicAssetId) {
+      const asset = await readableAsset(musicAssetId, run);
+      if (asset.kind !== "audio") throw new Error("背景音乐资产不是音频");
+      music = toMedia(asset);
+    }
+    const edited = await renderTimeline(run, node, videos, music, node.type);
+    return { videos: [edited], raw: { operation: node.type } };
+  }
+
+  if (node.type === "camera") {
+    const video = incomingValues(graph, node.id, "video", outputs)
+      .flatMap((value) => value.videos || [])
+      .at(0);
+    if (!video) throw new Error("运镜设计节点缺少视频输入");
+    const moved = await applyCameraMotion(run, node, video);
+    return { videos: [moved], raw: { operation: "camera" } };
   }
 
   if (node.type === "extractFrame") {
@@ -422,8 +897,27 @@ async function executeNode(
       .flatMap((value) => value.videos || [])
       .at(0);
     if (!video) throw new Error("视频抽帧节点缺少视频输入");
-    const image = await extractFrame(run, node, video);
-    return { image, raw: { operation: "extract-frame" } };
+    const settings = await storage();
+    const relative = `images/${randomUUID()}.jpg`;
+    await mkdir(resolve(settings.generatedDir, "images"), { recursive: true });
+    const output = safeStoragePath(relative, settings.generatedDir);
+    const timestamp = Math.max(0, configNumber(node, "timestamp") || 0);
+    try {
+      await execFileAsync(
+        ffmpegBinary(),
+        ["-y", "-ss", String(timestamp), "-i", video.localPath, "-frames:v", "1", "-q:v", "2", output],
+        { timeout: 5 * 60_000, maxBuffer: 2 * 1024 * 1024 }
+      );
+    } catch (error) {
+      await unlink(output).catch(() => undefined);
+      throw new Error(`ffmpeg 抽帧失败：${error instanceof Error ? error.message : String(error)}`);
+    }
+    const image = await createLocalAsset(run, node, relative, `${safeFilename(nodeLabel(node))}.jpg`, "image", {
+      operation: "extract-frame",
+      timestamp,
+      inputAssetId: video.assetId
+    });
+    return { image, imageList: [image], raw: { operation: "extract-frame" } };
   }
 
   if (node.type === "output") {
@@ -432,8 +926,12 @@ async function executeNode(
       ...(value.imageList || []),
       ...(value.image ? [value.image] : [])
     ]);
-    if (!videos.length && !images.length) throw new Error("输出节点没有收到媒体结果");
-    return { videos, imageList: images, raw: { output: true } };
+    const audios = incomingValues(graph, node.id, "audio", outputs).flatMap((value) => [
+      ...(value.audioList || []),
+      ...(value.audio ? [value.audio] : [])
+    ]);
+    if (!videos.length && !images.length && !audios.length) throw new Error("输出节点没有收到媒体结果");
+    return { videos, imageList: images, audioList: audios, raw: { output: true } };
   }
 
   throw new Error(`Unsupported node type: ${node.type}`);
@@ -455,6 +953,11 @@ function serializeOutputs(outputs: Map<string, NodeValue>, graph: WorkflowGraph)
         assetId: image.assetId,
         name: image.name,
         mimeType: image.mimeType
+      })),
+      audios: (value?.audioList || []).map((audio) => ({
+        assetId: audio.assetId,
+        name: audio.name,
+        mimeType: audio.mimeType
       }))
     };
   });
@@ -462,6 +965,7 @@ function serializeOutputs(outputs: Map<string, NodeValue>, graph: WorkflowGraph)
 
 export async function executeRun(run: RunRow) {
   const { query } = await import("../lib/db");
+  activeStorage = await ensureConfiguredStorage();
   const workflowResult = await query<{ graph: unknown }>("SELECT graph FROM workflows WHERE id = $1", [
     run.workflow_id
   ]);
@@ -522,7 +1026,3 @@ export async function executeRun(run: RunRow) {
   await emit(run.id, "工作流执行完成", "success", null, output);
   return output;
 }
-
-
-
-

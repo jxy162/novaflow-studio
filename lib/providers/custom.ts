@@ -54,6 +54,9 @@ export async function generateCustom(
     aspectRatio: request.aspectRatio ?? "",
     resolution: request.resolution ?? "",
     seed: request.seed ?? "",
+    width: request.width ?? "",
+    height: request.height ?? "",
+    kind: request.kind ?? "video",
     count: request.count ?? 1,
     ...request.extra
   };

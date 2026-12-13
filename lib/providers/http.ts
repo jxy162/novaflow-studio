@@ -107,8 +107,8 @@ export function getPath(value: unknown, path?: string): unknown {
 export function collectMediaUrls(value: unknown, depth = 0): string[] {
   if (depth > 8 || value === null || value === undefined) return [];
   if (typeof value === "string") {
-    return /^https?:\/\/\S+\.(mp4|webm|mov|m4v)(\?|$)/i.test(value) ||
-      /^https?:\/\/\S+/i.test(value) && /(video|output|url)/i.test(value)
+    return /^https?:\/\/\S+\.(mp4|webm|mov|m4v|png|jpe?g|webp|gif|mp3|wav|m4a|aac)(\?|$)/i.test(value) ||
+      /^https?:\/\/\S+/i.test(value) && /(video|image|audio|output|url)/i.test(value)
       ? [value]
       : [];
   }

@@ -30,8 +30,9 @@ export async function GET(request: Request, context: Context) {
     const user = await apiUser();
     const segments = (await context.params).path;
     const relativePath = segments.join("/");
-    await assertStorageAccess(relativePath, user);
-    const info = await fileStats(relativePath);
+    const asset = await assertStorageAccess(relativePath, user);
+    const root = asset.storage_root || undefined;
+    const info = await fileStats(relativePath, root);
     const total = info.size;
     const range = request.headers.get("range");
     const type = contentType(relativePath);
@@ -43,7 +44,7 @@ export async function GET(request: Request, context: Context) {
       if (start > end || start >= total) {
         return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${total}` } });
       }
-      const stream = Readable.toWeb(nodeReadStream(relativePath, start, end)) as ReadableStream;
+      const stream = Readable.toWeb(nodeReadStream(relativePath, start, end, root)) as ReadableStream;
       return new Response(stream, {
         status: 206,
         headers: {
@@ -55,7 +56,7 @@ export async function GET(request: Request, context: Context) {
         }
       });
     }
-    const stream = Readable.toWeb(nodeReadStream(relativePath)) as ReadableStream;
+    const stream = Readable.toWeb(nodeReadStream(relativePath, undefined, undefined, root)) as ReadableStream;
     return new Response(stream, {
       headers: {
         "Content-Type": type,

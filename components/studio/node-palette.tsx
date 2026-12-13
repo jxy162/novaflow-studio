@@ -2,11 +2,16 @@
 
 import { useMemo, useState } from "react";
 import {
+  AudioLines,
+  Camera,
   Clapperboard,
+  Film,
   Flag,
   Frame,
+  Image,
   ImagePlus,
   ScanLine,
+  Scissors,
   Search,
   Type,
   Workflow
@@ -19,13 +24,18 @@ import { cn } from "@/lib/utils";
 const ICONS = {
   prompt: Type,
   imageInput: ImagePlus,
+  imageGen: Image,
+  videoInput: Film,
+  audioInput: AudioLines,
   video: Clapperboard,
+  edit: Scissors,
+  camera: Camera,
   stitch: Frame,
   extractFrame: ScanLine,
   output: Flag
 };
 
-const ORDER: WorkflowNodeType[] = ["prompt", "imageInput", "video", "stitch", "extractFrame", "output"];
+const ORDER: WorkflowNodeType[] = ["prompt", "imageInput", "imageGen", "videoInput", "audioInput", "video", "edit", "camera", "stitch", "extractFrame", "output"];
 
 export function NodePalette({
   onAdd,
@@ -66,12 +76,12 @@ export function NodePalette({
         </div>
       </div>
       <div className="scrollbar-thin flex-1 space-y-1 overflow-y-auto p-2">
-        <div className="px-2 pb-1 pt-2 text-[9px] uppercase tracking-[0.14em] text-[var(--subtle)]">Generation</div>
-        {items.slice(0, 3).map((type) => (
+        <div className="px-2 pb-1 pt-2 text-[9px] uppercase tracking-[0.14em] text-[var(--subtle)]">生成与输入</div>
+        {items.slice(0, 6).map((type) => (
           <PaletteItem key={type} type={type} onAdd={onAdd} onClose={onClose} />
         ))}
-        <div className="px-2 pb-1 pt-4 text-[9px] uppercase tracking-[0.14em] text-[var(--subtle)]">Processing</div>
-        {items.slice(3).map((type) => (
+        <div className="px-2 pb-1 pt-4 text-[9px] uppercase tracking-[0.14em] text-[var(--subtle)]">剪辑与输出</div>
+        {items.slice(6).map((type) => (
           <PaletteItem key={type} type={type} onAdd={onAdd} onClose={onClose} />
         ))}
       </div>

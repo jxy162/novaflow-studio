@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import { NODE_TYPES, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "./types";
 
 const PositionSchema = z.object({ x: z.number(), y: z.number() });
@@ -61,7 +61,7 @@ export const GraphSchema = z
 export type NodePort = {
   id: string;
   label: string;
-  dataType: "text" | "image" | "video";
+  dataType: "text" | "image" | "video" | "audio";
   multiple?: boolean;
 };
 
@@ -77,7 +77,7 @@ export const NODE_DEFINITIONS: Record<
 > = {
   prompt: {
     label: "文本提示",
-    description: "定义或组合视频生成提示词",
+    description: "定义或组合生成提示词",
     color: "#f4c95d",
     inputs: [],
     outputs: [{ id: "text", label: "Prompt", dataType: "text" }]
@@ -89,6 +89,30 @@ export const NODE_DEFINITIONS: Record<
     inputs: [],
     outputs: [{ id: "image", label: "Image", dataType: "image" }]
   },
+  imageGen: {
+    label: "图片生成",
+    description: "调用文生图 / 图生图模型",
+    color: "#38bdf8",
+    inputs: [
+      { id: "prompt", label: "Prompt", dataType: "text" },
+      { id: "image", label: "Reference", dataType: "image" }
+    ],
+    outputs: [{ id: "image", label: "Image", dataType: "image" }]
+  },
+  videoInput: {
+    label: "视频输入",
+    description: "从资产库或公网 URL 引入已有视频",
+    color: "#22d3ee",
+    inputs: [],
+    outputs: [{ id: "video", label: "Video", dataType: "video" }]
+  },
+  audioInput: {
+    label: "音频输入",
+    description: "背景音乐、旁白或环境音",
+    color: "#7dd3fc",
+    inputs: [],
+    outputs: [{ id: "audio", label: "Audio", dataType: "audio" }]
+  },
   video: {
     label: "视频生成",
     description: "调用已连接的视频模型 API",
@@ -99,11 +123,31 @@ export const NODE_DEFINITIONS: Record<
     ],
     outputs: [{ id: "video", label: "Video", dataType: "video" }]
   },
+  edit: {
+    label: "视频剪辑",
+    description: "裁剪、变速、调音与转场时间线",
+    color: "#ffb86b",
+    inputs: [
+      { id: "video", label: "Clips", dataType: "video", multiple: true },
+      { id: "audio", label: "Audio", dataType: "audio" }
+    ],
+    outputs: [{ id: "video", label: "Video", dataType: "video" }]
+  },
+  camera: {
+    label: "运镜设计",
+    description: "3D 预演台设计机位、轨迹与镜头运动",
+    color: "#ff7ab6",
+    inputs: [{ id: "video", label: "Video", dataType: "video" }],
+    outputs: [{ id: "video", label: "Video", dataType: "video" }]
+  },
   stitch: {
     label: "视频拼接",
-    description: "用 ffmpeg 顺序合成多段视频",
+    description: "手动控制画布、编码、转场与音轨",
     color: "#b692ff",
-    inputs: [{ id: "video", label: "Clips", dataType: "video", multiple: true }],
+    inputs: [
+      { id: "video", label: "Clips", dataType: "video", multiple: true },
+      { id: "audio", label: "Music", dataType: "audio" }
+    ],
     outputs: [{ id: "video", label: "Video", dataType: "video" }]
   },
   extractFrame: {
@@ -119,19 +163,28 @@ export const NODE_DEFINITIONS: Record<
     color: "#75e6a4",
     inputs: [
       { id: "video", label: "Video", dataType: "video" },
-      { id: "image", label: "Image", dataType: "image" }
+      { id: "image", label: "Image", dataType: "image" },
+      { id: "audio", label: "Audio", dataType: "audio" }
     ],
     outputs: []
   }
 };
 
-export type WorkflowTemplate = "blank" | "text-to-video" | "image-to-video" | "multi-shot";
+export type WorkflowTemplate =
+  | "blank"
+  | "text-to-video"
+  | "image-to-video"
+  | "image-generation"
+  | "multi-shot"
+  | "camera-move";
 
 export const WORKFLOW_TEMPLATES: { id: WorkflowTemplate; name: string; description: string }[] = [
   { id: "blank", name: "空白画布", description: "从零搭建节点工作流" },
   { id: "text-to-video", name: "文生视频", description: "提示词 → 视频模型 → 输出" },
   { id: "image-to-video", name: "图生视频", description: "参考图 + 提示词 → 视频模型" },
-  { id: "multi-shot", name: "多镜头拼接", description: "两段生成结果自动拼接为成片" }
+  { id: "image-generation", name: "图片生成", description: "提示词 → 图片模型 → 输出" },
+  { id: "multi-shot", name: "多镜头剪辑", description: "多段视频生成后剪辑、转场与音轨合成" },
+  { id: "camera-move", name: "3D 运镜", description: "生成视频后进入 3D 预演台设计镜头运动" }
 ];
 
 function node(
@@ -145,15 +198,58 @@ function node(
   return { id, type, position: { x, y }, data: { label, config } };
 }
 
-function edge(source: string, target: string, targetHandle: string, sourceHandle = "out"): WorkflowEdge {
-  const normalizedSourceHandle =
-    sourceHandle === "out" ? (source.startsWith("prompt") ? "text" : source.startsWith("image") ? "image" : "video") : sourceHandle;
+function sourceHandleFor(source: string, sourceHandle?: string) {
+  if (sourceHandle && sourceHandle !== "auto") return sourceHandle;
+  if (source.startsWith("prompt")) return "text";
+  if (source.startsWith("imageInput") || source.startsWith("imageGen") || source.startsWith("extractFrame")) return "image";
+  if (source.startsWith("audioInput")) return "audio";
+  if (source.startsWith("videoInput")) return "video";
+  return "video";
+}
+
+function edge(source: string, target: string, targetHandle: string, sourceHandle = "auto"): WorkflowEdge {
   return {
     id: `${source}-${target}-${targetHandle}`,
     source,
-    sourceHandle: normalizedSourceHandle,
+    sourceHandle: sourceHandleFor(source, sourceHandle),
     target,
     targetHandle
+  };
+}
+
+function videoConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    providerId: "",
+    model: "",
+    prompt: "",
+    negativePrompt: "",
+    duration: 5,
+    aspectRatio: "16:9",
+    resolution: "720p",
+    seed: "",
+    count: 1,
+    cameraPreset: "none",
+    cameraIntensity: 5,
+    cameraDescription: "",
+    extra: {},
+    ...overrides
+  };
+}
+
+function imageConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    providerId: "",
+    model: "",
+    prompt: "",
+    negativePrompt: "",
+    aspectRatio: "1:1",
+    resolution: "1024",
+    width: 1024,
+    height: 1024,
+    seed: "",
+    count: 1,
+    extra: {},
+    ...overrides
   };
 }
 
@@ -166,16 +262,7 @@ export function createWorkflowGraph(template: WorkflowTemplate = "blank"): Workf
         node("prompt-1", "prompt", 40, 180, "视频提示词", {
           text: "A cinematic macro shot of rain falling on neon-lit city streets, slow camera push-in, shallow depth of field"
         }),
-        node("video-1", "video", 390, 140, "视频生成", {
-          providerId: "",
-          model: "",
-          duration: 5,
-          aspectRatio: "16:9",
-          resolution: "720p",
-          negativePrompt: "",
-          seed: "",
-          extra: {}
-        }),
+        node("video-1", "video", 390, 140, "视频生成", videoConfig()),
         node("output-1", "output", 750, 190, "最终输出", { filename: "shot-01" })
       ],
       edges: [
@@ -192,22 +279,53 @@ export function createWorkflowGraph(template: WorkflowTemplate = "blank"): Workf
         node("prompt-1", "prompt", 40, 330, "运动提示词", {
           text: "The subject turns toward camera as soft window light moves across the frame, subtle handheld camera motion"
         }),
-        node("video-1", "video", 390, 140, "视频生成", {
-          providerId: "",
-          model: "",
-          duration: 5,
-          aspectRatio: "16:9",
-          resolution: "720p",
-          negativePrompt: "",
-          seed: "",
-          extra: {}
-        }),
+        node("video-1", "video", 390, 140, "视频生成", videoConfig()),
         node("output-1", "output", 750, 190, "最终输出", { filename: "image-to-video" })
       ],
       edges: [
         edge("prompt-1", "video-1", "prompt"),
         edge("image-1", "video-1", "image"),
         edge("video-1", "output-1", "video")
+      ]
+    };
+  }
+
+  if (template === "image-generation") {
+    return {
+      nodes: [
+        node("prompt-1", "prompt", 40, 180, "图片提示词", {
+          text: "Editorial product photograph, soft studio light, premium materials, restrained color palette"
+        }),
+        node("imageGen-1", "imageGen", 390, 140, "图片生成", imageConfig()),
+        node("output-1", "output", 750, 190, "图片输出", { filename: "key-visual" })
+      ],
+      edges: [
+        edge("prompt-1", "imageGen-1", "prompt"),
+        edge("imageGen-1", "output-1", "image")
+      ]
+    };
+  }
+
+  if (template === "camera-move") {
+    return {
+      nodes: [
+        node("prompt-1", "prompt", 30, 160, "镜头提示词", {
+          text: "A lone figure standing in a vast concrete hall, cinematic volumetric light, slow dolly-in"
+        }),
+        node("video-1", "video", 340, 120, "生成镜头", videoConfig({ cameraPreset: "dolly-in", cameraIntensity: 6 })),
+        node("camera-1", "camera", 650, 160, "3D 运镜", {
+          preset: "dolly-in",
+          duration: 5,
+          easing: "easeInOut",
+          intensity: 6,
+          keyframes: []
+        }),
+        node("output-1", "output", 960, 180, "最终输出", { filename: "camera-move" })
+      ],
+      edges: [
+        edge("prompt-1", "video-1", "prompt"),
+        edge("video-1", "camera-1", "video"),
+        edge("camera-1", "output-1", "video")
       ]
     };
   }
@@ -220,20 +338,41 @@ export function createWorkflowGraph(template: WorkflowTemplate = "blank"): Workf
       node("prompt-2", "prompt", 20, 340, "镜头 B", {
         text: "Close-up of the train rushing past, dust and lens flares, cinematic motion blur"
       }),
-      node("video-1", "video", 350, 20, "生成镜头 A", {
-        providerId: "", model: "", duration: 5, aspectRatio: "16:9", resolution: "720p", extra: {}
+      node("video-1", "video", 350, 20, "生成镜头 A", videoConfig()),
+      node("video-2", "video", 350, 320, "生成镜头 B", videoConfig()),
+      node("audio-1", "audioInput", 350, 600, "背景音乐", { assetId: "", url: "", volume: 0.8, loop: true }),
+      node("stitch-1", "stitch", 690, 180, "剪辑成片", {
+        width: 1280,
+        height: 720,
+        fps: 24,
+        fit: "contain",
+        background: "#000000",
+        transition: "fade",
+        transitionDuration: 0.5,
+        audioMode: "concat",
+        audioVolume: 1,
+        musicVolume: 0.35,
+        normalizeAudio: true,
+        fadeIn: 0,
+        fadeOut: 0,
+        videoCodec: "libx264",
+        preset: "medium",
+        crf: 18,
+        pixelFormat: "yuv420p",
+        audioCodec: "aac",
+        audioBitrate: "192k",
+        sampleRate: 48000,
+        channels: 2,
+        faststart: true
       }),
-      node("video-2", "video", 350, 320, "生成镜头 B", {
-        providerId: "", model: "", duration: 5, aspectRatio: "16:9", resolution: "720p", extra: {}
-      }),
-      node("stitch-1", "stitch", 690, 170, "拼接成片", { width: 1280, height: 720, fps: 24 }),
-      node("output-1", "output", 980, 180, "最终输出", { filename: "multi-shot" })
+      node("output-1", "output", 980, 190, "最终输出", { filename: "multi-shot" })
     ],
     edges: [
       edge("prompt-1", "video-1", "prompt"),
       edge("prompt-2", "video-2", "prompt"),
       edge("video-1", "stitch-1", "video"),
       edge("video-2", "stitch-1", "video"),
+      edge("audio-1", "stitch-1", "audio"),
       edge("stitch-1", "output-1", "video")
     ]
   };
@@ -285,5 +424,3 @@ export function incomingFor(graph: WorkflowGraph, nodeId: string, handle: string
     .map((edge) => edge.source);
   return ids;
 }
-
-

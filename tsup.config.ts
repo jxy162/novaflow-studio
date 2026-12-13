@@ -13,6 +13,6 @@ export default defineConfig({
   splitting: false,
   sourcemap: true,
   clean: true,
-  external: ["pg-native"],
-  noExternal: [/.*/]
+  external: ["pg-native", "sharp"],
+  noExternal: [/^(?!sharp($|\/)).*/]
 });

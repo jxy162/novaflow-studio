@@ -19,3 +19,9 @@ release/
 desktop/runtime/
 
 build/icon-[0-9]*.png
+
+.tmp-pg/
+.tmp-media/
+tmp-*.cjs
+.tmp-it/
+.tmp-*/

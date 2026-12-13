@@ -13,8 +13,13 @@ export async function GET(request: Request) {
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
     const offset = Math.max(0, Number(url.searchParams.get("offset") || 0));
     const allowed = ["queued", "running", "succeeded", "failed", "cancelled"];
-    const values: unknown[] = [user.id];
-    let where = "WHERE created_by = $1";
+    const values: unknown[] = [user.id, user.role === "admin"];
+    let where = `WHERE ($2::boolean = true OR created_by = $1 OR EXISTS (
+      SELECT 1 FROM workflows w WHERE w.id = runs.workflow_id AND (
+        EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = w.team_id AND tm.user_id = $1)
+        OR EXISTS (SELECT 1 FROM workflow_collaborators wc WHERE wc.workflow_id = w.id AND wc.user_id = $1)
+      )
+    ))`;
     if (status && allowed.includes(status)) {
       values.push(status);
       where += ` AND status = $${values.length}`;

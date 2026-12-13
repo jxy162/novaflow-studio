@@ -36,9 +36,25 @@ describe("workflow graph", () => {
     expect(() => GraphSchema.parse(graph)).toThrow(/cycle/);
   });
 
-  it("allows image output routing", () => {
+  it("allows image and audio output routing", () => {
     const output = NODE_DEFINITIONS.output.inputs.map((port) => port.id);
     expect(output).toContain("video");
     expect(output).toContain("image");
+    expect(output).toContain("audio");
+  });
+
+  it("creates image generation and 3D camera templates", () => {
+    const imageGraph = createWorkflowGraph("image-generation");
+    expect(imageGraph.nodes.map((node) => node.type)).toEqual(["prompt", "imageGen", "output"]);
+    expect(executionPlan(imageGraph).map((node) => node.type)).toEqual(["prompt", "imageGen", "output"]);
+
+    const cameraGraph = createWorkflowGraph("camera-move");
+    expect(cameraGraph.nodes.map((node) => node.type)).toEqual(["prompt", "video", "camera", "output"]);
+    expect(executionPlan(cameraGraph).map((node) => node.type)).toEqual(["prompt", "video", "camera", "output"]);
+  });
+
+  it("exposes manual audio routing for editing nodes", () => {
+    expect(NODE_DEFINITIONS.edit.inputs.map((port) => port.id)).toContain("audio");
+    expect(NODE_DEFINITIONS.stitch.inputs.map((port) => port.id)).toContain("audio");
   });
 });

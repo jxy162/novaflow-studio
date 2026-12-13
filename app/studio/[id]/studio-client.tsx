@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -33,8 +33,10 @@ import {
   Redo2,
   Save,
   Settings2,
+  Share2,
   Terminal,
   Undo2,
+  Users,
   WandSparkles,
   X
 } from "lucide-react";
@@ -42,18 +44,24 @@ import { toast } from "sonner";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { NODE_DEFINITIONS, executionPlan } from "@/lib/workflow";
-import type { ProviderPublic, WorkflowEdge, WorkflowGraph, WorkflowNode, WorkflowNodeType } from "@/lib/types";
+import { modelSupportsImage, modelSupportsVideo, type ProviderPublic, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { NodePalette } from "@/components/studio/node-palette";
 import { NodeInspector } from "@/components/studio/node-inspector";
 import { RunConsole, type ActiveRun, type RunLog } from "@/components/studio/run-console";
 import { StudioFlowNode } from "@/components/studio/studio-node";
+import { ShareDialog } from "@/components/studio/share-dialog";
 import type { StudioAsset, StudioNode, StudioNodeData } from "@/components/studio/types";
 
 const nodeTypes = {
   prompt: StudioFlowNode,
   imageInput: StudioFlowNode,
+  imageGen: StudioFlowNode,
+  videoInput: StudioFlowNode,
+  audioInput: StudioFlowNode,
   video: StudioFlowNode,
+  edit: StudioFlowNode,
+  camera: StudioFlowNode,
   stitch: StudioFlowNode,
   extractFrame: StudioFlowNode,
   output: StudioFlowNode
@@ -71,6 +79,21 @@ type WorkflowProp = {
 const DEFAULT_CONFIG: Record<WorkflowNodeType, Record<string, unknown>> = {
   prompt: { text: "" },
   imageInput: { assetId: "", url: "" },
+  imageGen: {
+    providerId: "",
+    model: "",
+    prompt: "",
+    negativePrompt: "",
+    aspectRatio: "1:1",
+    resolution: "1024",
+    width: 1024,
+    height: 1024,
+    seed: "",
+    count: 1,
+    extra: {}
+  },
+  videoInput: { assetId: "", url: "" },
+  audioInput: { assetId: "", url: "", volume: 1, loop: true },
   video: {
     providerId: "",
     model: "",
@@ -81,9 +104,70 @@ const DEFAULT_CONFIG: Record<WorkflowNodeType, Record<string, unknown>> = {
     resolution: "720p",
     seed: "",
     count: 1,
+    cameraPreset: "none",
+    cameraIntensity: 5,
+    cameraDescription: "",
     extra: {}
   },
-  stitch: { width: 1280, height: 720, fps: 24 },
+  edit: {
+    width: 1280,
+    height: 720,
+    fps: 24,
+    fit: "contain",
+    background: "#000000",
+    transition: "cut",
+    transitionDuration: 0.4,
+    audioMode: "concat",
+    audioVolume: 1,
+    musicVolume: 0.35,
+    normalizeAudio: true,
+    fadeIn: 0,
+    fadeOut: 0,
+    videoCodec: "libx264",
+    preset: "medium",
+    crf: 18,
+    pixelFormat: "yuv420p",
+    audioCodec: "aac",
+    audioBitrate: "192k",
+    sampleRate: 48000,
+    channels: 2,
+    faststart: true,
+    clips: []
+  },
+  camera: {
+    preset: "dolly-in",
+    duration: 5,
+    fps: 30,
+    intensity: 5,
+    easing: "easeInOut",
+    keyframes: []
+  },
+  stitch: {
+    width: 1280,
+    height: 720,
+    fps: 24,
+    fit: "contain",
+    background: "#000000",
+    transition: "cut",
+    transitionDuration: 0.4,
+    audioMode: "concat",
+    audioVolume: 1,
+    musicVolume: 0.35,
+    musicLoop: true,
+    normalizeAudio: true,
+    fadeIn: 0,
+    fadeOut: 0,
+    videoCodec: "libx264",
+    preset: "medium",
+    crf: 18,
+    pixelFormat: "yuv420p",
+    audioCodec: "aac",
+    audioBitrate: "192k",
+    sampleRate: 48000,
+    channels: 2,
+    faststart: true,
+    clips: []
+  },
   extractFrame: { timestamp: 0 },
   output: { filename: "final" }
 };
@@ -95,6 +179,9 @@ export function StudioClient(props: {
   workflow: WorkflowProp;
   providers: ProviderPublic[];
   initialAssets: StudioAsset[];
+  currentUser: { id: string; username: string; name: string; role: string };
+  canEdit: boolean;
+  accessRole: string;
 }) {
   return (
     <ReactFlowProvider>
@@ -106,11 +193,17 @@ export function StudioClient(props: {
 function StudioEditor({
   workflow,
   providers,
-  initialAssets
+  initialAssets,
+  currentUser,
+  canEdit,
+  accessRole
 }: {
   workflow: WorkflowProp;
   providers: ProviderPublic[];
   initialAssets: StudioAsset[];
+  currentUser: { id: string; username: string; name: string; role: string };
+  canEdit: boolean;
+  accessRole: string;
 }) {
   const initialNodes = useMemo<StudioNode[]>(
     () =>
@@ -141,6 +234,10 @@ function StudioEditor({
   const [runLogs, setRunLogs] = useState<RunLog[]>([]);
   const [runConsoleOpen, setRunConsoleOpen] = useState(true);
   const [startingRun, setStartingRun] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [activeEditors, setActiveEditors] = useState<Array<{ id: string; username: string; name: string; cursor_node_id?: string | null }>>([]);
+  const remoteVersionRef = useRef(workflow.version);
+  const remoteWarningRef = useRef(false);
   const { screenToFlowPosition, fitView } = useReactFlow();
   const eventSourceRef = useRef<EventSource | null>(null);
   const historyRef = useRef<{ nodes: StudioNode[]; edges: Edge[] }[]>([]);
@@ -164,6 +261,9 @@ function StudioEditor({
     [nodes, selectedNodeId]
   );
   const running = activeRun?.status === "queued" || activeRun?.status === "running";
+  const incomingVideoCount = selectedNodeId
+    ? edges.filter((edge) => edge.target === selectedNodeId && edge.targetHandle === "video").length
+    : 0;
 
   useEffect(() => {
     return () => eventSourceRef.current?.close();
@@ -241,6 +341,7 @@ function StudioEditor({
 
   const saveWorkflow = useCallback(
     async (automatic = false) => {
+      if (!canEdit) return false;
       if (savePromiseRef.current) {
         const previous = await savePromiseRef.current;
         if (!previous) return false;
@@ -268,6 +369,8 @@ function StudioEditor({
           }
           if (!response.ok) throw new Error(data.error || "保存失败");
           versionRef.current = data.workflow.version;
+          remoteVersionRef.current = data.workflow.version;
+          remoteWarningRef.current = false;
           setVersion(data.workflow.version);
           savedRevisionRef.current = revision;
           if (revision === revisionRef.current) setDirty(false);
@@ -351,6 +454,7 @@ function StudioEditor({
 
   const onConnect = useCallback(
     (connection: Connection) => {
+      if (!canEdit) return;
       pushHistory(true);
       setEdges((current) =>
         addEdge(
@@ -371,11 +475,12 @@ function StudioEditor({
   );
 
   function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
+    if (!canEdit) return;
     pushHistory(true);
     const id = `${type}-${Date.now().toString(36)}`;
     const center = position || screenToFlowPosition({ x: window.innerWidth / 2, y: window.innerHeight / 2 });
     const config = structuredClone(DEFAULT_CONFIG[type]);
-    if (type === "video") {
+    if (type === "video" || type === "imageGen") {
       const preferred = providers.find((item) => item.isDefault) || providers[0];
       if (preferred) {
         const models = Array.isArray(preferred.config.models) ? (preferred.config.models as Array<Record<string, unknown>>) : [];
@@ -407,7 +512,7 @@ function StudioEditor({
   }
 
   function updateNode(patch: Record<string, unknown>, label?: string) {
-    if (!selectedNodeId) return;
+    if (!canEdit || !selectedNodeId) return;
     pushHistory();
     setNodes((current) =>
       current.map((node) =>
@@ -427,7 +532,7 @@ function StudioEditor({
   }
 
   function deleteSelectedNode() {
-    if (!selectedNodeId) return;
+    if (!canEdit || !selectedNodeId) return;
     pushHistory(true);
     setNodes((current) => current.filter((node) => node.id !== selectedNodeId));
     setEdges((current) => current.filter((edge) => edge.source !== selectedNodeId && edge.target !== selectedNodeId));
@@ -500,7 +605,7 @@ function StudioEditor({
   }
 
   async function startRun() {
-    if (startingRun) return;
+    if (startingRun || !canEdit) return;
     if (!nodes.some((node) => node.data.nodeType === "output")) {
       toast.error("工作流至少需要一个输出节点");
       return;
@@ -508,7 +613,7 @@ function StudioEditor({
     const reachable = new Set(executionPlan(serializeGraph()).map((node) => node.id));
     const invalid = nodes.find((node) => {
       if (!reachable.has(node.id)) return false;
-      if (node.data.nodeType !== "video") return false;
+      if (node.data.nodeType !== "video" && node.data.nodeType !== "imageGen") return false;
       return !node.data.config.providerId || !node.data.config.model;
     });
     if (invalid) {
@@ -659,7 +764,7 @@ function StudioEditor({
             maxZoom={1.6}
             snapToGrid
             snapGrid={[10, 10]}
-            deleteKeyCode={["Backspace", "Delete"]}
+            deleteKeyCode={canEdit ? ["Backspace", "Delete"] : null}
             defaultEdgeOptions={{
               type: "smoothstep",
               markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#626873" },
@@ -719,6 +824,7 @@ function StudioEditor({
                   node={selectedNode}
                   providers={providers}
                   assets={assets}
+                  incomingVideoCount={incomingVideoCount}
                   onChange={updateNode}
                   onDelete={deleteSelectedNode}
                   onAssetAdded={(asset) => setAssets((current) => [asset, ...current])}
@@ -734,6 +840,7 @@ function StudioEditor({
             node={selectedNode}
             providers={providers}
             assets={assets}
+            incomingVideoCount={incomingVideoCount}
             onChange={updateNode}
             onDelete={deleteSelectedNode}
             onAssetAdded={(asset) => setAssets((current) => [asset, ...current])}

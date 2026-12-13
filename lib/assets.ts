@@ -1,4 +1,4 @@
-﻿import { query } from "./db";
+import { query } from "./db";
 import { fileViewUrl, publicAssetUrl } from "./media";
 import type { AssetRecord } from "./types";
 
@@ -23,6 +23,7 @@ export function serializeAsset(asset: AssetRecord) {
     runId: asset.run_id,
     metadata: asset.metadata,
     createdAt: asset.created_at,
+    externalStorage: Boolean(asset.storage_root),
     url: fileViewUrl(asset.storage_path),
     publicUrl: publicAssetUrl({ id: asset.id, storage_path: asset.storage_path }),
     thumbnailUrl: asset.thumbnail_path ? fileViewUrl(asset.thumbnail_path) : null
@@ -42,6 +43,7 @@ export async function createAsset(input: {
   thumbnailPath?: string | null;
   runId?: string | null;
   ownerId?: string | null;
+  storageRoot?: string | null;
   metadata?: Record<string, unknown>;
 }) {
   let ownerId = input.ownerId ?? null;
@@ -54,8 +56,8 @@ export async function createAsset(input: {
   }
   const result = await query<AssetRecord>(
     `INSERT INTO assets
-      (kind, name, storage_path, mime_type, size_bytes, width, height, duration_seconds, source, thumbnail_path, run_id, owner_id, metadata)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+      (kind, name, storage_path, mime_type, size_bytes, width, height, duration_seconds, source, thumbnail_path, run_id, owner_id, storage_root, metadata)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
      RETURNING *`,
     [
       input.kind,
@@ -70,9 +72,9 @@ export async function createAsset(input: {
       input.thumbnailPath ?? null,
       input.runId ?? null,
       ownerId,
+      input.storageRoot ?? null,
       JSON.stringify(input.metadata ?? {})
     ]
   );
   return result.rows[0];
 }
-

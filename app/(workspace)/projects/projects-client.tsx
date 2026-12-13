@@ -38,13 +38,19 @@ export type Project = {
   run_count: number;
   success_count: number;
   last_run_at: string | null;
+  owner_username?: string | null;
+  team_name?: string | null;
+  collaborator_count?: number;
+  can_edit?: boolean;
 };
 
 export function ProjectsClient({
   initialWorkflows,
+  teams,
   openCreate
 }: {
   initialWorkflows: Project[];
+  teams: { id: string; name: string }[];
   openCreate: boolean;
 }) {
   const router = useRouter();
@@ -53,6 +59,7 @@ export function ProjectsClient({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [template, setTemplate] = useState<WorkflowTemplate>("text-to-video");
+  const [teamId, setTeamId] = useState("");
   const [creating, setCreating] = useState(false);
   const [queryText, setQueryText] = useState("");
   const [view, setView] = useState<"grid" | "list">("grid");
@@ -80,7 +87,7 @@ export function ProjectsClient({
       const response = await fetch("/api/workflows", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: name.trim(), description: description.trim(), template })
+        body: JSON.stringify({ name: name.trim(), description: description.trim(), template, teamId: teamId || null })
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "创建失败");
@@ -194,6 +201,12 @@ export function ProjectsClient({
                         {project.name}
                       </Link>
                       <p className="mt-1 line-clamp-1 text-[11px] text-[var(--subtle)]">{project.description || "节点式视频工作流"}</p>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[9px] text-[var(--subtle)]">
+                        <span className="rounded-md border border-white/[0.07] bg-white/[0.025] px-1.5 py-0.5">{project.team_name ? "团队 · " + project.team_name : "个人项目"}</span>
+                        {project.owner_username ? <span>@{project.owner_username}</span> : null}
+                        {(project.collaborator_count || 0) > 0 ? <span>· {project.collaborator_count} 位协作者</span> : null}
+                        {project.can_edit === false ? <span className="text-amber-300/80">· 只读</span> : null}
+                      </div>
                       <div className="mt-3 flex items-center gap-1.5 text-[10px] text-[var(--subtle)]">
                         <Clock3 className="size-2.5" />
                         更新于 {formatDate(project.updated_at, true)}
@@ -297,6 +310,13 @@ export function ProjectsClient({
                 placeholder="这条工作流用来做什么？"
                 className="min-h-20"
               />
+            </label>
+            <label className="block space-y-2">
+              <span className="text-xs font-medium text-[var(--muted-strong)]">所属团队</span>
+              <select value={teamId} onChange={(event) => setTeamId(event.target.value)} className="select-chevron flex h-10 w-full appearance-none rounded-xl border border-white/[0.12] bg-[#0b0d11] px-3 text-[13px] text-[var(--text)] outline-none">
+                <option value="">个人项目</option>
+                {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
+              </select>
             </label>
             <div>
               <div className="mb-2 text-xs font-medium text-[var(--muted-strong)]">起始模板</div>

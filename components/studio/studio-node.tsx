@@ -1,14 +1,19 @@
-﻿"use client";
+"use client";
 
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
+  AudioLines,
+  Camera,
   Check,
   Clapperboard,
+  Film,
   Flag,
   Frame,
+  Image,
   ImagePlus,
   LoaderCircle,
   ScanLine,
+  Scissors,
   Timer,
   TriangleAlert,
   Type,
@@ -17,11 +22,15 @@ import {
 import { NODE_DEFINITIONS } from "@/lib/workflow";
 import { cn } from "@/lib/utils";
 import type { StudioNode } from "./types";
-
 const ICONS = {
   prompt: Type,
   imageInput: ImagePlus,
+  imageGen: Image,
+  videoInput: Film,
+  audioInput: AudioLines,
   video: Clapperboard,
+  edit: Scissors,
+  camera: Camera,
   stitch: Frame,
   extractFrame: ScanLine,
   output: Flag
@@ -38,15 +47,31 @@ export function StudioFlowNode({ data, selected }: NodeProps<StudioNode>) {
         ? config.assetId
           ? "已选择本地素材"
           : String(config.url || "上传或填写图片 URL")
-        : data.nodeType === "video"
+        : data.nodeType === "imageGen"
           ? config.providerId
-            ? String(config.model || "请选择模型")
+            ? String(config.model || "请选择图片模型")
             : "请选择模型服务"
-          : data.nodeType === "stitch"
-            ? `${Number(config.width) || 1280} × ${Number(config.height) || 720} · ${Number(config.fps) || 24}fps`
-            : data.nodeType === "extractFrame"
-              ? `时间点 ${Number(config.timestamp) || 0}s`
-              : String(config.filename || "登记到资产库");
+          : data.nodeType === "videoInput"
+            ? config.assetId
+              ? "已选择视频资产"
+              : String(config.url || "上传或填写视频 URL")
+          : data.nodeType === "audioInput"
+            ? config.assetId
+              ? "已选择音频资产"
+              : String(config.url || "上传或填写音频 URL")
+            : data.nodeType === "video"
+              ? config.providerId
+                ? String(config.model || "请选择模型")
+                : "请选择模型服务"
+              : data.nodeType === "camera"
+                ? String(config.preset || "dolly-in") + " · 3D 预演"
+                : data.nodeType === "edit"
+                  ? String(config.width || 1280) + " × " + String(config.height || 720) + " · " + String(config.audioMode || "concat")
+                  : data.nodeType === "stitch"
+                    ? String(config.width || 1280) + " × " + String(config.height || 720) + " · " + String(config.fps || 24) + "fps"
+                    : data.nodeType === "extractFrame"
+                      ? "时间点 " + String(config.timestamp || 0) + "s"
+                      : String(config.filename || "登记到资产库");
 
   return (
     <div

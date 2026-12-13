@@ -16,7 +16,7 @@ export async function POST(request: Request, context: Context) {
     const body = z
       .object({ input: z.record(z.string(), z.unknown()).default({}) })
       .parse(await request.json().catch(() => ({})));
-    const access = await assertWorkflowAccess(id, user);
+    const access = await assertWorkflowAccess(id, user, { write: true });
     const workflow = await query<{ id: string; name: string }>(
       "SELECT id, name FROM workflows WHERE id = $1",
       [id]

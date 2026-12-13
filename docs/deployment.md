@@ -96,6 +96,28 @@ docker run --rm -v novaflow_media-data:/data -v "$PWD/backups:/backup" alpine \
 
 恢复时先停 `web worker`，恢复数据库与媒体卷，再启动服务。
 
+## 自定义存储目录
+
+管理员可以在 `/settings/storage` 设置媒体根目录、工作流 JSON 快照目录和生成媒体目录。Docker 部署时，这些绝对路径必须同时挂载到 `web` 与 `worker` 容器，否则两个进程会写入不同位置。
+
+示例：
+
+```yaml
+services:
+  web:
+    volumes:
+      - /srv/novaflow/media:/data
+      - /srv/novaflow/workflows:/workflows
+      - /srv/novaflow/renders:/renders
+  worker:
+    volumes:
+      - /srv/novaflow/media:/data
+      - /srv/novaflow/workflows:/workflows
+      - /srv/novaflow/renders:/renders
+```
+
+然后在存储设置中填写 `/workflows` 与 `/renders`。
+
 ## 资源建议
 
 - 2 CPU / 2 GB RAM 可运行 Web + Worker + PostgreSQL。

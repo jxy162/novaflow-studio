@@ -52,6 +52,17 @@ API Key 使用 AES-256-GCM 加密后保存。运行 Worker 时才会解密。
 
 `modelsPath` 指向响应中的数组；`modelIdField` 与 `modelNameField` 支持点号路径。`modelFilter` 是可选正则表达式。模型列表地址支持 `{{apiKey}}` 占位符。
 
+## 图片生成
+
+图片生成节点与视频生成节点共用 Provider 适配器。模型目录中的 `mode` 决定模型出现在视频节点还是图片节点中：
+
+- `text-to-image`：文生图片
+- `image-to-image`：图生图片
+- `image-both`：文生 / 图生图片
+- `both` / `text-to-video` / `image-to-video`：视频模型
+
+fal 和 Replicate 的图片结果会从常见输出字段中自动识别。Runway 当前仅支持视频生成；图片模型可通过自定义 HTTP Provider 接入。
+
 ## fal.ai
 
 - 类型：`fal`

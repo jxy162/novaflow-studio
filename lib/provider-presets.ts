@@ -67,6 +67,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         defaultDuration: 5,
         aspectRatio: "16:9",
         resolution: "720p"
+      },
+      {
+        id: "fal-ai/flux/schnell",
+        name: "FLUX.1 Schnell",
+        mode: "text-to-image",
+        aspectRatio: "1:1",
+        resolution: "1024",
+        width: 1024,
+        height: 1024
       }
     ],
     config: {
@@ -111,6 +120,15 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         defaultDuration: 5,
         aspectRatio: "16:9",
         resolution: "720p"
+      },
+      {
+        id: "black-forest-labs/flux-schnell",
+        name: "FLUX.1 Schnell",
+        mode: "text-to-image",
+        aspectRatio: "1:1",
+        resolution: "1024",
+        width: 1024,
+        height: 1024
       }
     ],
     config: {
@@ -349,13 +367,20 @@ export function getProviderModels(config: Record<string, unknown> | undefined | 
       id: String(item.id || ""),
       name: String(item.name || item.id || "未命名模型"),
       mode:
-        item.mode === "image-to-video" || item.mode === "both" || item.mode === "text-to-video"
+        item.mode === "image-to-video" ||
+        item.mode === "both" ||
+        item.mode === "text-to-video" ||
+        item.mode === "text-to-image" ||
+        item.mode === "image-to-image" ||
+        item.mode === "image-both"
           ? (item.mode as ProviderModel["mode"])
           : undefined,
       description: item.description ? String(item.description) : undefined,
       defaultDuration: Number(item.defaultDuration) || undefined,
       aspectRatio: item.aspectRatio ? String(item.aspectRatio) : undefined,
       resolution: item.resolution ? String(item.resolution) : undefined,
+      width: Number(item.width) || undefined,
+      height: Number(item.height) || undefined,
       recommended: Boolean(item.recommended)
     }))
     .filter((item) => item.id);

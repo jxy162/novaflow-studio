@@ -1,6 +1,7 @@
-﻿import { notFound } from "next/navigation";
+import { notFound } from "next/navigation";
 import { query } from "@/lib/db";
 import { requirePageUser } from "@/lib/auth";
+import { getWorkflowAccess } from "@/lib/api-auth";
 import { serializeAsset } from "@/lib/assets";
 import { GraphSchema } from "@/lib/workflow";
 import { StudioClient } from "./studio-client";
@@ -12,23 +13,16 @@ export const dynamic = "force-dynamic";
 export default async function StudioPage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requirePageUser();
   const { id } = await params;
-  const workflowResult = await query<{
-    id: string;
-    name: string;
-    description: string;
-    graph: unknown;
-    version: number;
-    updated_at: string;
-  }>(
-    "SELECT id, name, description, graph, version, updated_at FROM workflows WHERE id = $1 AND created_by = $2",
-    [id, user.id]
-  );
-  if (!workflowResult.rowCount) notFound();
-  const workflow = workflowResult.rows[0];
+  let workflow;
+  try {
+    workflow = await getWorkflowAccess(id, user);
+  } catch {
+    notFound();
+  }
   const [providerResult, assetResult] = await Promise.all([
     query(
-      `SELECT id, name, kind, base_url, config, secret_ciphertext, created_at, updated_at
-         FROM providers ORDER BY created_at ASC`
+      `SELECT id, name, kind, base_url, config, secret_ciphertext, is_default, notes, category, sort_index, created_at, updated_at
+         FROM providers ORDER BY COALESCE(sort_index, 999999), created_at ASC`
     ),
     query<AssetRecord>(
       "SELECT * FROM assets WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 200",
@@ -61,6 +55,9 @@ export default async function StudioPage({ params }: { params: Promise<{ id: str
       }}
       providers={providers}
       initialAssets={assetResult.rows.map(serializeAsset)}
+      currentUser={{ id: user.id, username: user.username, name: user.name, role: user.role }}
+      canEdit={workflow.canEdit}
+      accessRole={workflow.accessRole}
     />
   );
 }

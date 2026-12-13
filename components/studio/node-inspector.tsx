@@ -3,13 +3,18 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
+  AudioLines,
+  Camera,
   Clapperboard,
   ExternalLink,
+  Film,
   Flag,
   Frame,
+  Image,
   ImagePlus,
   LoaderCircle,
   ScanLine,
+  Scissors,
   Trash2,
   Type,
   UploadCloud,
@@ -20,15 +25,20 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/primitives";
 import { NODE_DEFINITIONS } from "@/lib/workflow";
 import { getProviderModels } from "@/lib/provider-presets";
-import type { ProviderPublic, ProviderModel } from "@/lib/types";
+import { modelModeLabel, modelSupportsImage, modelSupportsVideo, type ProviderPublic, type ProviderModel } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import type { StudioAsset, StudioNode } from "./types";
 import { ImageSourceFields } from "./image-input-fields";
-
+import { CameraPrevisStage } from "./camera-previs";
 const ICONS = {
   prompt: Type,
   imageInput: ImagePlus,
+  imageGen: Image,
+  videoInput: Film,
+  audioInput: AudioLines,
   video: Clapperboard,
+  edit: Scissors,
+  camera: Camera,
   stitch: Frame,
   extractFrame: ScanLine,
   output: Flag
@@ -38,6 +48,7 @@ export function NodeInspector({
   node,
   providers,
   assets,
+  incomingVideoCount = 0,
   onChange,
   onDelete,
   onAssetAdded,
@@ -46,6 +57,7 @@ export function NodeInspector({
   node: StudioNode | null;
   providers: ProviderPublic[];
   assets: StudioAsset[];
+  incomingVideoCount?: number;
   onChange: (patch: Record<string, unknown>, label?: string) => void;
   onDelete: () => void;
   onAssetAdded: (asset: StudioAsset) => void;
@@ -137,48 +149,35 @@ export function NodeInspector({
           />
         ) : null}
 
+        {node.data.nodeType === "imageGen" ? (
+          <ImageGenFields config={config} providers={providers} onChange={onChange} />
+        ) : null}
+
+        {node.data.nodeType === "videoInput" ? (
+          <VideoSourceFields config={config} assets={assets} onChange={onChange} />
+        ) : null}
+
+        {node.data.nodeType === "audioInput" ? (
+          <AudioFields config={config} assets={assets} onChange={onChange} />
+        ) : null}
+
         {node.data.nodeType === "video" ? (
-          <VideoFields
-            config={config}
-            providers={providers}
-            onChange={onChange}
-          />
+          <>
+            <VideoFields config={config} providers={providers} onChange={onChange} />
+            <CameraPromptFields config={config} onChange={onChange} />
+          </>
+        ) : null}
+
+        {node.data.nodeType === "edit" ? (
+          <TimelineFields mode="edit" config={config} assets={assets} clipCount={incomingVideoCount} onChange={onChange} />
         ) : null}
 
         {node.data.nodeType === "stitch" ? (
-          <>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="宽度">
-                <Input
-                  type="number"
-                  min={256}
-                  step={2}
-                  value={Number(config.width) || 1280}
-                  onChange={(event) => onChange({ width: Number(event.target.value) })}
-                />
-              </Field>
-              <Field label="高度">
-                <Input
-                  type="number"
-                  min={256}
-                  step={2}
-                  value={Number(config.height) || 720}
-                  onChange={(event) => onChange({ height: Number(event.target.value) })}
-                />
-              </Field>
-            </div>
-            <Field label="帧率">
-              <Select value={Number(config.fps) || 24} onChange={(event) => onChange({ fps: Number(event.target.value) })}>
-                <option value={24}>24 fps</option>
-                <option value={25}>25 fps</option>
-                <option value={30}>30 fps</option>
-                <option value={60}>60 fps</option>
-              </Select>
-            </Field>
-            <InfoBox>
-              所有输入片段会按连线顺序拼接，自动缩放并补边到指定画布。输出不含音轨。
-            </InfoBox>
-          </>
+          <TimelineFields mode="stitch" config={config} assets={assets} clipCount={incomingVideoCount} onChange={onChange} />
+        ) : null}
+
+        {node.data.nodeType === "camera" ? (
+          <CameraFields config={config} onChange={onChange} />
         ) : null}
 
         {node.data.nodeType === "extractFrame" ? (
@@ -224,7 +223,7 @@ function VideoFields({
 }) {
   const providerId = String(config.providerId || "");
   const provider = providers.find((item) => item.id === providerId);
-  const providerModels = getProviderModels(provider?.config);
+  const providerModels = getProviderModels(provider?.config).filter((model) => modelSupportsVideo(model.mode));
   const currentModelId = String(config.model || "");
   const currentInCatalog = providerModels.some((model) => model.id === currentModelId);
   const [manualModel, setManualModel] = useState(providerModels.length === 0 || Boolean(currentModelId && !currentInCatalog));
@@ -251,8 +250,9 @@ function VideoFields({
           value={providerId}
           onChange={(event) => {
             const next = providers.find((item) => item.id === event.target.value);
-            const models = getProviderModels(next?.config);
-            const defaultId = String(next?.config?.defaultModel || models.find((model) => model.recommended)?.id || models[0]?.id || "");
+            const models = getProviderModels(next?.config).filter((model) => modelSupportsVideo(model.mode));
+            const configuredDefault = String(next?.config?.defaultModel || "");
+            const defaultId = String(models.find((model) => model.id === configuredDefault)?.id || models.find((model) => model.recommended)?.id || models[0]?.id || "");
             const selected = models.find((model) => model.id === defaultId);
             setManualModel(models.length === 0);
             onChange({
@@ -292,7 +292,7 @@ function VideoFields({
             <option value="">选择模型</option>
             {providerModels.map((model) => (
               <option key={model.id} value={model.id}>
-                {model.name}{model.mode === "image-to-video" ? " · 图生视频" : model.mode === "text-to-video" ? " · 文生视频" : " · 文生/图生"}
+                {model.name} · {modelModeLabel(model.mode)}
               </option>
             ))}
             <option value="__custom__">手动输入模型 ID…</option>
@@ -381,6 +381,480 @@ function VideoFields({
         模型参数最终由服务端适配器转换。不同模型的必填字段可能不同，可用“高级参数”覆盖。
       </InfoBox>
     </>
+  );
+}
+
+function CameraPromptFields({
+  config,
+  onChange
+}: {
+  config: Record<string, unknown>;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const preset = String(config.cameraPreset || "none");
+  return (
+    <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
+      <div className="mb-3 flex items-center gap-2 text-[10px] font-medium text-[var(--muted-strong)]">
+        <Camera className="size-3.5 text-[#ff7ab6]" /> 生成阶段运镜
+      </div>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="运镜预设">
+          <Select value={preset} onChange={(event) => onChange({ cameraPreset: event.target.value })}>
+            <option value="none">不指定</option>
+            <option value="dolly-in">推镜 Dolly In</option>
+            <option value="dolly-out">拉镜 Dolly Out</option>
+            <option value="truck-left">左移 Truck Left</option>
+            <option value="truck-right">右移 Truck Right</option>
+            <option value="pedestal-up">升镜 Pedestal Up</option>
+            <option value="pedestal-down">降镜 Pedestal Down</option>
+            <option value="pan-left">左摇 Pan Left</option>
+            <option value="pan-right">右摇 Pan Right</option>
+            <option value="tilt-up">上仰 Tilt Up</option>
+            <option value="tilt-down">下俯 Tilt Down</option>
+            <option value="orbit-left">左环绕 Orbit Left</option>
+            <option value="orbit-right">右环绕 Orbit Right</option>
+            <option value="handheld">手持 Handheld</option>
+          </Select>
+        </Field>
+        <Field label="运动强度" hint={String(config.cameraIntensity || 5) + "/10"}>
+          <input type="range" min={0} max={10} step={1} value={Number(config.cameraIntensity) || 5} onChange={(event) => onChange({ cameraIntensity: Number(event.target.value) })} className="h-10 w-full accent-[#ff7ab6]" />
+        </Field>
+      </div>
+      <Field label="补充运镜描述" className="mt-3">
+        <Textarea value={String(config.cameraDescription || "")} onChange={(event) => onChange({ cameraDescription: event.target.value })} placeholder="例如：镜头缓慢靠近人物，背景逐渐虚化，最后停在眼部特写" className="min-h-20" />
+      </Field>
+    </div>
+  );
+}
+
+function CameraFields({
+  config,
+  onChange
+}: {
+  config: Record<string, unknown>;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-2 rounded-xl border border-[#ff7ab6]/20 bg-[#ff7ab6]/[0.04] p-3 text-[10px] text-[#ffb5d8]">
+        <Camera className="size-3.5" />
+        3D 预演台：设计机位、目标点与运镜轨迹，再把镜头运动烘焙到输入视频。
+      </div>
+      <CameraPrevisStage config={config} onChange={onChange} />
+    </div>
+  );
+}
+
+function VideoSourceFields({
+  config,
+  assets,
+  onChange
+}: {
+  config: Record<string, unknown>;
+  assets: StudioAsset[];
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const videos = assets.filter((asset) => asset.kind === "video");
+  return (
+    <>
+      <Field label="视频资产">
+        <Select value={String(config.assetId || "")} onChange={(event) => onChange({ assetId: event.target.value, url: "" })}>
+          <option value="">选择资产库视频</option>
+          {videos.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+        </Select>
+      </Field>
+      <Field label="视频 URL" hint="公网可访问的视频地址">
+        <Input value={String(config.url || "")} onChange={(event) => onChange({ url: event.target.value, assetId: "" })} placeholder="https://example.com/clip.mp4" />
+      </Field>
+      <Link href="/assets" className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.018] p-3 text-[10px] text-[var(--muted)]">
+        在资产库中上传或管理视频 <ExternalLink className="size-3" />
+      </Link>
+      <InfoBox>视频输入节点可以把已有成片直接接入剪辑、运镜、拼接或抽帧节点。</InfoBox>
+    </>
+  );
+}
+
+function AudioFields({
+  config,
+  assets,
+  onChange
+}: {
+  config: Record<string, unknown>;
+  assets: StudioAsset[];
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const audioAssets = assets.filter((asset) => asset.kind === "audio");
+  return (
+    <>
+      <Field label="音频资产">
+        <Select value={String(config.assetId || "")} onChange={(event) => onChange({ assetId: event.target.value, url: "" })}>
+          <option value="">选择资产库音频</option>
+          {audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+        </Select>
+      </Field>
+      <Field label="音频 URL" hint="也可直接填写公网地址">
+        <Input value={String(config.url || "")} onChange={(event) => onChange({ url: event.target.value, assetId: "" })} placeholder="https://example.com/music.mp3" />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="音量">
+          <Input type="number" min={0} max={4} step={0.05} value={Number(config.volume) || 1} onChange={(event) => onChange({ volume: Number(event.target.value) })} />
+        </Field>
+        <Field label="循环">
+          <Select value={config.loop === false ? "false" : "true"} onChange={(event) => onChange({ loop: event.target.value === "true" })}>
+            <option value="true">循环</option>
+            <option value="false">不循环</option>
+          </Select>
+        </Field>
+      </div>
+      <Link href="/assets" className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-white/[0.018] p-3 text-[10px] text-[var(--muted)]">
+        在资产库中上传或管理音频 <ExternalLink className="size-3" />
+      </Link>
+    </>
+  );
+}
+
+function ImageGenFields({
+  config,
+  providers,
+  onChange
+}: {
+  config: Record<string, unknown>;
+  providers: ProviderPublic[];
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const providerId = String(config.providerId || "");
+  const provider = providers.find((item) => item.id === providerId);
+  const models = getProviderModels(provider?.config).filter((model) => modelSupportsImage(model.mode));
+  const currentModel = String(config.model || "");
+  const currentInCatalog = models.some((model) => model.id === currentModel);
+  const [manual, setManual] = useState(models.length === 0 || Boolean(currentModel && !currentInCatalog));
+
+  function applyModel(model: ProviderModel) {
+    onChange({
+      model: model.id,
+      ...(model.aspectRatio ? { aspectRatio: model.aspectRatio } : {}),
+      ...(model.width ? { width: model.width } : {}),
+      ...(model.height ? { height: model.height } : {})
+    });
+  }
+
+  return (
+    <>
+      <Field label="模型服务" hint={provider?.isDefault ? "默认配置" : undefined}>
+        <Select
+          value={providerId}
+          onChange={(event) => {
+            const next = providers.find((item) => item.id === event.target.value);
+            const nextModels = getProviderModels(next?.config).filter((model) => modelSupportsImage(model.mode));
+            const defaultId = String(nextModels.find((model) => model.recommended)?.id || nextModels[0]?.id || "");
+            setManual(nextModels.length === 0);
+            onChange({ providerId: event.target.value, model: defaultId });
+          }}
+        >
+          <option value="">选择模型服务</option>
+          {providers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.isDefault ? "（默认）" : ""}</option>)}
+        </Select>
+      </Field>
+      {!providers.length ? (
+        <Link href="/settings/providers" className="flex items-center justify-between rounded-xl border border-amber-400/15 bg-amber-400/[0.04] p-3 text-[10px] text-amber-200/80">
+          还没有可用的模型服务 <ExternalLink className="size-3" />
+        </Link>
+      ) : null}
+      <Field label="图片模型" hint={provider ? provider.kind + " · 模型目录" : "provider model id"}>
+        {models.length && !manual ? (
+          <Select value={currentInCatalog ? currentModel : ""} onChange={(event) => {
+            if (event.target.value === "__custom__") { setManual(true); return; }
+            const selected = models.find((model) => model.id === event.target.value);
+            if (selected) applyModel(selected);
+          }}>
+            <option value="">选择模型</option>
+            {models.map((model) => <option key={model.id} value={model.id}>{model.name} · {modelModeLabel(model.mode)}</option>)}
+            <option value="__custom__">手动输入模型 ID…</option>
+          </Select>
+        ) : (
+          <Input value={currentModel} onChange={(event) => onChange({ model: event.target.value })} placeholder="fal-ai/flux/schnell" />
+        )}
+      </Field>
+      <Field label="提示词">
+        <Textarea value={String(config.prompt || "")} onChange={(event) => onChange({ prompt: event.target.value })} placeholder="描述画面、构图、光线、材质与风格" className="min-h-28" />
+      </Field>
+      <Field label="负面提示词">
+        <Textarea value={String(config.negativePrompt || "")} onChange={(event) => onChange({ negativePrompt: event.target.value })} placeholder="blurry, low quality, watermark..." className="min-h-16" />
+      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="画幅">
+          <Select value={String(config.aspectRatio || "1:1")} onChange={(event) => onChange({ aspectRatio: event.target.value })}>
+            <option value="1:1">1:1 方形</option>
+            <option value="16:9">16:9 横屏</option>
+            <option value="9:16">9:16 竖屏</option>
+            <option value="4:3">4:3</option>
+            <option value="3:4">3:4</option>
+          </Select>
+        </Field>
+        <Field label="生成数量">
+          <Select value={Number(config.count) || 1} onChange={(event) => onChange({ count: Number(event.target.value) })}>
+            {[1, 2, 3, 4, 6, 8].map((value) => <option key={value} value={value}>{value} 张</option>)}
+          </Select>
+        </Field>
+        <Field label="宽度">
+          <Input type="number" min={256} max={4096} step={64} value={Number(config.width) || 1024} onChange={(event) => onChange({ width: Number(event.target.value) })} />
+        </Field>
+        <Field label="高度">
+          <Input type="number" min={256} max={4096} step={64} value={Number(config.height) || 1024} onChange={(event) => onChange({ height: Number(event.target.value) })} />
+        </Field>
+      </div>
+      <Field label="Seed" hint="留空随机">
+        <Input type="number" value={config.seed === "" || config.seed === undefined ? "" : Number(config.seed)} onChange={(event) => onChange({ seed: event.target.value === "" ? "" : Number(event.target.value) })} placeholder="随机" />
+      </Field>
+      <ExtraJson config={config} onChange={onChange} />
+    </>
+  );
+}
+
+const XFADE_OPTIONS = [
+  ["cut", "硬切"],
+  ["fade", "淡入淡出"],
+  ["dissolve", "溶解"],
+  ["wipeleft", "左擦除"],
+  ["slideright", "右滑动"],
+  ["circleopen", "圆形展开"]
+] as const;
+
+function TimelineFields({
+  mode,
+  config,
+  assets,
+  clipCount = 0,
+  onChange
+}: {
+  mode: "edit" | "stitch";
+  config: Record<string, unknown>;
+  assets: StudioAsset[];
+  clipCount?: number;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const audioAssets = assets.filter((asset) => asset.kind === "audio");
+  const clips = (Array.isArray(config.clips) ? config.clips : []).filter(
+    (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item)
+  );
+  function updateClip(index: number, patch: Record<string, unknown>) {
+    const next = Array.from({ length: Math.max(clipCount, clips.length) }, (_, i) => ({ ...(clips[i] || {}) }));
+    next[index] = { ...next[index], ...patch };
+    onChange({ clips: next });
+  }
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="画布宽度">
+          <Input type="number" min={128} max={4096} step={2} value={Number(config.width) || 1280} onChange={(event) => onChange({ width: Number(event.target.value) })} />
+        </Field>
+        <Field label="画布高度">
+          <Input type="number" min={128} max={4096} step={2} value={Number(config.height) || 720} onChange={(event) => onChange({ height: Number(event.target.value) })} />
+        </Field>
+        <Field label="帧率">
+          <Select value={Number(config.fps) || 24} onChange={(event) => onChange({ fps: Number(event.target.value) })}>
+            {[12, 24, 25, 30, 50, 60].map((value) => <option key={value} value={value}>{value} fps</option>)}
+          </Select>
+        </Field>
+        <Field label="适配方式">
+          <Select value={String(config.fit || "contain")} onChange={(event) => onChange({ fit: event.target.value })}>
+            <option value="contain">完整显示 + 补边</option>
+            <option value="cover">铺满 + 裁切</option>
+            <option value="stretch">拉伸铺满</option>
+          </Select>
+        </Field>
+      </div>
+      <Field label="画布背景色">
+        <Input value={String(config.background || "#000000")} onChange={(event) => onChange({ background: event.target.value })} placeholder="#000000" />
+      </Field>
+
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
+        <div className="mb-3 text-[10px] font-medium text-[var(--muted-strong)]">转场</div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="转场类型">
+            <Select value={String(config.transition || "cut")} onChange={(event) => onChange({ transition: event.target.value })}>
+              {XFADE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </Select>
+          </Field>
+          <Field label="转场时长（秒）">
+            <Input type="number" min={0.05} max={3} step={0.05} value={Number(config.transitionDuration) || 0.4} onChange={(event) => onChange({ transitionDuration: Number(event.target.value) })} />
+          </Field>
+        </div>
+      </div>
+
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
+        <div className="mb-3 text-[10px] font-medium text-[var(--muted-strong)]">音轨</div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="片段时间音轨">
+            <Select value={String(config.audioMode || "concat")} onChange={(event) => onChange({ audioMode: event.target.value })}>
+              <option value="none">静音</option>
+              <option value="concat">顺序拼接</option>
+              <option value="mix">混合</option>
+              <option value="first">仅第一段</option>
+            </Select>
+          </Field>
+          <Field label="片段音量">
+            <Input type="number" min={0} max={4} step={0.05} value={Number(config.audioVolume) || 1} onChange={(event) => onChange({ audioVolume: Number(event.target.value) })} />
+          </Field>
+        </div>
+        <Field label="背景音乐" className="mt-3">
+          <Select value={String(config.musicAssetId || "")} onChange={(event) => onChange({ musicAssetId: event.target.value })}>
+            <option value="">不添加 / 使用音频输入节点</option>
+            {audioAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+          </Select>
+        </Field>
+        <div className="mt-3 grid grid-cols-2 gap-3">
+          <Field label="音乐音量">
+            <Input type="number" min={0} max={4} step={0.05} value={Number(config.musicVolume) || 0.35} onChange={(event) => onChange({ musicVolume: Number(event.target.value) })} />
+          </Field>
+          <Field label="音乐循环">
+            <Select value={config.musicLoop === false ? "false" : "true"} onChange={(event) => onChange({ musicLoop: event.target.value === "true" })}>
+              <option value="true">循环到片尾</option>
+              <option value="false">只播放一次</option>
+            </Select>
+          </Field>
+          <Field label="音频淡入（秒）">
+            <Input type="number" min={0} max={60} step={0.1} value={Number(config.fadeIn) || 0} onChange={(event) => onChange({ fadeIn: Number(event.target.value) })} />
+          </Field>
+          <Field label="音频淡出（秒）">
+            <Input type="number" min={0} max={60} step={0.1} value={Number(config.fadeOut) || 0} onChange={(event) => onChange({ fadeOut: Number(event.target.value) })} />
+          </Field>
+        </div>
+        <label className="mt-3 flex items-center gap-2 text-[10px] text-[var(--muted)]">
+          <input type="checkbox" checked={config.normalizeAudio !== false} onChange={(event) => onChange({ normalizeAudio: event.target.checked })} className="accent-[var(--accent)]" />
+          响度标准化 -16 LUFS
+        </label>
+      </div>
+
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
+        <div className="mb-3 text-[10px] font-medium text-[var(--muted-strong)]">编码</div>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="视频编码">
+            <Select value={String(config.videoCodec || "libx264")} onChange={(event) => onChange({ videoCodec: event.target.value })}>
+              <option value="libx264">H.264 / libx264</option>
+              <option value="libx265">H.265 / libx265</option>
+            </Select>
+          </Field>
+          <Field label="编码预设">
+            <Select value={String(config.preset || "medium")} onChange={(event) => onChange({ preset: event.target.value })}>
+              {["ultrafast", "fast", "medium", "slow", "veryslow"].map((value) => <option key={value} value={value}>{value}</option>)}
+            </Select>
+          </Field>
+          <Field label="CRF 质量">
+            <Input type="number" min={0} max={51} value={Number(config.crf) || 18} onChange={(event) => onChange({ crf: Number(event.target.value) })} />
+          </Field>
+          <Field label="像素格式">
+            <Select value={String(config.pixelFormat || "yuv420p")} onChange={(event) => onChange({ pixelFormat: event.target.value })}>
+              <option value="yuv420p">yuv420p</option>
+              <option value="yuv422p">yuv422p</option>
+              <option value="yuv444p">yuv444p</option>
+            </Select>
+          </Field>
+          <Field label="音频编码">
+            <Select value={String(config.audioCodec || "aac")} onChange={(event) => onChange({ audioCodec: event.target.value })}>
+              <option value="aac">AAC</option>
+              <option value="libmp3lame">MP3</option>
+            </Select>
+          </Field>
+          <Field label="音频码率">
+            <Select value={String(config.audioBitrate || "192k")} onChange={(event) => onChange({ audioBitrate: event.target.value })}>
+              {["96k", "128k", "192k", "256k", "320k"].map((value) => <option key={value} value={value}>{value}</option>)}
+            </Select>
+          </Field>
+          <Field label="采样率">
+            <Select value={Number(config.sampleRate) || 48000} onChange={(event) => onChange({ sampleRate: Number(event.target.value) })}>
+              {[44100, 48000, 96000].map((value) => <option key={value} value={value}>{value} Hz</option>)}
+            </Select>
+          </Field>
+          <Field label="声道">
+            <Select value={Number(config.channels) || 2} onChange={(event) => onChange({ channels: Number(event.target.value) })}>
+              <option value={1}>单声道</option>
+              <option value={2}>立体声</option>
+            </Select>
+          </Field>
+        </div>
+        <label className="mt-3 flex items-center gap-2 text-[10px] text-[var(--muted)]">
+          <input type="checkbox" checked={config.faststart !== false} onChange={(event) => onChange({ faststart: event.target.checked })} className="accent-[var(--accent)]" />
+          Web Faststart
+        </label>
+      </div>
+
+      <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
+        <div className="mb-3 flex items-center justify-between">
+          <span className="text-[10px] font-medium text-[var(--muted-strong)]">逐片段剪辑</span>
+          <span className="text-[9px] text-[var(--subtle)]">{clipCount} 个视频输入</span>
+        </div>
+        {clipCount ? (
+          <div className="space-y-2">
+            {Array.from({ length: clipCount }, (_, index) => {
+              const clip = clips[index] || {};
+              return (
+                <div key={index} className="rounded-lg border border-white/[0.055] bg-black/15 p-2.5">
+                  <div className="mb-2 flex items-center justify-between text-[10px] text-[var(--muted-strong)]">
+                    <span>片段 {index + 1}</span>
+                    <label className="flex items-center gap-1.5 text-[9px] text-[var(--subtle)]">
+                      <input type="checkbox" checked={Boolean(clip.muted)} onChange={(event) => updateClip(index, { muted: event.target.checked })} className="accent-[var(--accent)]" /> 静音
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    <Field label="入点"><Input type="number" min={0} step={0.1} value={Number(clip.trimStart) || 0} onChange={(event) => updateClip(index, { trimStart: Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
+                    <Field label="出点"><Input type="number" min={0} step={0.1} value={clip.trimEnd === undefined ? "" : Number(clip.trimEnd)} onChange={(event) => updateClip(index, { trimEnd: event.target.value === "" ? undefined : Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
+                    <Field label="速度"><Input type="number" min={0.25} max={4} step={0.05} value={Number(clip.speed) || 1} onChange={(event) => updateClip(index, { speed: Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
+                    <Field label="音量"><Input type="number" min={0} max={4} step={0.05} value={clip.volume === undefined ? 1 : Number(clip.volume)} onChange={(event) => updateClip(index, { volume: Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rounded-lg border border-dashed border-white/[0.07] px-3 py-4 text-center text-[10px] text-[var(--subtle)]">连接视频输入后，可在这里逐片段设置入点、出点、速度与音量。</div>
+        )}
+      </div>
+
+      <TimelineClipJson config={config} onChange={onChange} />
+
+      <InfoBox>
+        {mode === "stitch"
+          ? "按连线顺序拼接视频。可保留、混合或静音片段音轨，并叠加背景音乐；转场、编码和画布参数都可以手动调整。"
+          : "按连线顺序剪辑成片。每个输入片段可通过下方 JSON 单独设置入点、出点、速度、音量与转场。"}
+      </InfoBox>
+    </>
+  );
+}
+
+function TimelineClipJson({
+  config,
+  onChange
+}: {
+  config: Record<string, unknown>;
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const initial = Array.isArray(config.clips) ? JSON.stringify(config.clips, null, 2) : "[]";
+  const [value, setValue] = useState(initial);
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => {
+    if (!invalid) setValue(Array.isArray(config.clips) ? JSON.stringify(config.clips, null, 2) : "[]");
+  }, [config.clips, invalid]);
+  return (
+    <Field label="逐片段参数（JSON）" hint={invalid ? "JSON 格式错误" : "按输入顺序"}>
+      <Textarea
+        value={value}
+        onChange={(event) => {
+          setValue(event.target.value);
+          try {
+            const parsed = JSON.parse(event.target.value || "[]");
+            if (!Array.isArray(parsed)) throw new Error();
+            setInvalid(false);
+            onChange({ clips: parsed });
+          } catch {
+            setInvalid(true);
+          }
+        }}
+        className={cn("min-h-32 font-mono text-[9px] leading-4", invalid && "border-red-400/35")}
+        spellCheck={false}
+        placeholder={'[{"trimStart":0,"trimEnd":5,"speed":1,"volume":1,"muted":false,"transition":"fade"}]'}
+      />
+    </Field>
   );
 }
 

@@ -15,9 +15,12 @@ export async function DELETE(request: Request, context: Context) {
     const user = await apiUser();
     const { id } = await context.params;
     const asset = await assertAssetAccess(id, user);
+    if (user.role !== "admin" && asset.owner_id !== user.id) {
+      return NextResponse.json({ error: "Only the asset owner can delete it" }, { status: 403 });
+    }
     await query("DELETE FROM assets WHERE id = $1", [id]);
-    await unlink(safeStoragePath(asset.storage_path)).catch(() => undefined);
-    if (asset.thumbnail_path) await unlink(safeStoragePath(asset.thumbnail_path)).catch(() => undefined);
+    await unlink(safeStoragePath(asset.storage_path, asset.storage_root)).catch(() => undefined);
+    if (asset.thumbnail_path) await unlink(safeStoragePath(asset.thumbnail_path, asset.storage_root)).catch(() => undefined);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return jsonError(error);

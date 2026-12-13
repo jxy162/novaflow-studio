@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { unlink } from "node:fs/promises";
 import { z } from "zod";
 import { query } from "@/lib/db";
 import { assertWorkflowAccess } from "@/lib/api-auth";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
 import { GraphSchema } from "@/lib/workflow";
+import { writeWorkflowSnapshot } from "@/lib/workflow-files";
 
 export const runtime = "nodejs";
 
@@ -26,7 +28,7 @@ export async function PATCH(request: Request, context: Context) {
     assertMutationOrigin(request);
     const user = await apiUser();
     const { id } = await context.params;
-    const access = await assertWorkflowAccess(id, user);
+    const access = await assertWorkflowAccess(id, user, { write: true });
     const body = z
       .object({
         name: z.string().trim().min(1).max(100).optional(),
@@ -47,12 +49,29 @@ export async function PATCH(request: Request, context: Context) {
               description = COALESCE($3, description),
               graph = COALESCE($4, graph),
               version = version + 1,
-              updated_at = now()
+              updated_at = now(),
+              updated_by = $5
         WHERE id = $1
         RETURNING *`,
-      [id, body.name ?? null, body.description ?? null, body.graph ? JSON.stringify(body.graph) : null]
+      [id, body.name ?? null, body.description ?? null, body.graph ? JSON.stringify(body.graph) : null, user.id]
     );
-    return NextResponse.json({ workflow: result.rows[0] });
+    const workflow = result.rows[0];
+    const filePath = await writeWorkflowSnapshot({
+      id: workflow.id,
+      name: workflow.name,
+      description: workflow.description,
+      graph: workflow.graph,
+      version: workflow.version,
+      teamId: workflow.team_id,
+      createdBy: workflow.created_by,
+      updatedBy: user.id,
+      updatedAt: workflow.updated_at
+    }).catch((error) => {
+      console.warn("[workflow-snapshot]", error);
+      return null;
+    });
+    if (filePath) await query("UPDATE workflows SET file_path = $2 WHERE id = $1", [id, filePath]).catch(() => undefined);
+    return NextResponse.json({ workflow });
   } catch (error) {
     return jsonError(error);
   }
@@ -63,8 +82,13 @@ export async function DELETE(request: Request, context: Context) {
     assertMutationOrigin(request);
     const user = await apiUser();
     const { id } = await context.params;
-    await assertWorkflowAccess(id, user);
+    const access = await assertWorkflowAccess(id, user, { write: true });
+    if (user.role !== "admin" && access.created_by !== user.id) {
+      return NextResponse.json({ error: "Only the workflow owner can delete it" }, { status: 403 });
+    }
+    const file = await query<{ file_path: string | null }>("SELECT file_path FROM workflows WHERE id = $1", [id]);
     await query("DELETE FROM workflows WHERE id = $1", [id]);
+    if (file.rows[0]?.file_path) await unlink(file.rows[0].file_path).catch(() => undefined);
     return NextResponse.json({ ok: true });
   } catch (error) {
     return jsonError(error);

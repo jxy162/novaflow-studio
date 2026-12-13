@@ -83,6 +83,7 @@ function nodeEnv(extra) {
     ...process.env,
     ELECTRON_RUN_AS_NODE: "1",
     PATH: `${bin};${process.env.PATH || ""}`,
+    NODE_PATH: [path.join(runtimeRoot(), "server", "node_modules"), path.join(runtimeRoot(), "node_modules")].join(path.delimiter),
     ...extra
   };
 }

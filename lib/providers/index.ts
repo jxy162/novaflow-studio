@@ -1,13 +1,13 @@
-﻿import { decryptSecret } from "../crypto";
+import { decryptSecret } from "../crypto";
 import { query } from "../db";
 import { generateCustom } from "./custom";
 import { generateFal } from "./fal";
 import { generateReplicate } from "./replicate";
 import { generateRunway } from "./runway";
-import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
+import type { GenerationKind, GenerationRequest, GenerationResult, ProviderRow } from "./types";
 
 export async function getProvider(id: string) {
-  if (!id) throw new Error("Please select a provider on the video node");
+  if (!id) throw new Error("Please select a provider on the generation node");
   const result = await query<ProviderRow & { secret_ciphertext: string }>(
     "SELECT id, name, kind, base_url, config, secret_ciphertext FROM providers WHERE id = $1",
     [id]
@@ -17,25 +17,46 @@ export async function getProvider(id: string) {
   return provider;
 }
 
-export async function generateVideo(
+export async function generateMedia(
   provider: ProviderRow,
   request: GenerationRequest,
+  kind: GenerationKind,
   onProgress?: (message: string) => Promise<void> | void,
   signal?: AbortSignal
 ): Promise<GenerationResult> {
   const secret = decryptSecret<{ apiKey?: string }>(provider.secret_ciphertext);
   const apiKey = secret.apiKey || "";
   if (!apiKey) throw new Error(`Provider "${provider.name}" has no API key`);
+  const payload = { ...request, kind };
   switch (provider.kind) {
     case "fal":
-      return generateFal(provider, apiKey, request, onProgress, signal);
+      return generateFal(provider, apiKey, payload, onProgress, signal);
     case "replicate":
-      return generateReplicate(provider, apiKey, request, onProgress, signal);
+      return generateReplicate(provider, apiKey, payload, onProgress, signal);
     case "runway":
-      return generateRunway(provider, apiKey, request, onProgress, signal);
+      if (kind === "image") throw new Error("Runway adapter currently supports video generation only");
+      return generateRunway(provider, apiKey, payload, onProgress, signal);
     case "custom":
-      return generateCustom(provider, apiKey, request, onProgress, signal);
+      return generateCustom(provider, apiKey, payload, onProgress, signal);
   }
 }
 
-export type { GenerationRequest, GenerationResult, ProviderRow };
+export async function generateVideo(
+  provider: ProviderRow,
+  request: GenerationRequest,
+  onProgress?: (message: string) => Promise<void> | void,
+  signal?: AbortSignal
+) {
+  return generateMedia(provider, request, "video", onProgress, signal);
+}
+
+export async function generateImage(
+  provider: ProviderRow,
+  request: GenerationRequest,
+  onProgress?: (message: string) => Promise<void> | void,
+  signal?: AbortSignal
+) {
+  return generateMedia(provider, request, "image", onProgress, signal);
+}
+
+export type { GenerationKind, GenerationRequest, GenerationResult, ProviderRow };

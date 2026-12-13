@@ -1,4 +1,4 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { writeFile, unlink } from "node:fs/promises";
 import sharp from "sharp";
@@ -8,17 +8,18 @@ import { env } from "@/lib/env";
 import { apiUser, assertMutationOrigin, HttpError, jsonError } from "@/lib/http";
 import {
   createVideoThumbnail,
-  ensureStorage,
   extensionFor,
   mediaKind,
   probeMedia,
   safeStoragePath
 } from "@/lib/media";
+import { ensureConfiguredStorage } from "@/lib/storage";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   let relativePath: string | null = null;
+  let root: string | null = null;
   try {
     assertMutationOrigin(request);
     const user = await apiUser();
@@ -38,10 +39,11 @@ export async function POST(request: Request) {
     if (!["image", "video", "audio"].includes(kind)) {
       throw new HttpError(415, "仅支持图片、视频或音频文件");
     }
-    await ensureStorage();
+    const settings = await ensureConfiguredStorage();
+    root = settings.mediaRoot;
     const extension = extensionFor(declaredType, file.name);
     relativePath = `uploads/${randomUUID()}${extension}`;
-    const fullPath = safeStoragePath(relativePath);
+    const fullPath = safeStoragePath(relativePath, root);
     const buffer = Buffer.from(await file.arrayBuffer());
     await writeFile(fullPath, buffer);
 
@@ -63,7 +65,7 @@ export async function POST(request: Request) {
           .rotate()
           .resize({ width: 720, height: 720, fit: "inside", withoutEnlargement: true })
           .webp({ quality: 82 })
-          .toFile(safeStoragePath(thumbnailPath));
+          .toFile(safeStoragePath(thumbnailPath, root));
       } catch {
         throw new HttpError(415, "无法解析该图片文件");
       }
@@ -73,7 +75,7 @@ export async function POST(request: Request) {
       height = probed.height;
       durationSeconds = probed.durationSeconds;
       const candidate = `thumbnails/${randomUUID()}.jpg`;
-      thumbnailPath = await createVideoThumbnail(fullPath, candidate);
+      thumbnailPath = await createVideoThumbnail(fullPath, candidate, 0.5, root);
     }
 
     const asset = await createAsset({
@@ -87,12 +89,13 @@ export async function POST(request: Request) {
       durationSeconds,
       source: "upload",
       thumbnailPath,
-      ownerId: user.id
+      ownerId: user.id,
+      storageRoot: root
     });
     relativePath = null;
     return NextResponse.json({ asset: serializeAsset(asset) }, { status: 201 });
   } catch (error) {
-    if (relativePath) await unlink(safeStoragePath(relativePath)).catch(() => undefined);
+    if (relativePath) await unlink(safeStoragePath(relativePath, root)).catch(() => undefined);
     return jsonError(error);
   }
 }

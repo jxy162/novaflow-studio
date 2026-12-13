@@ -24,6 +24,7 @@ import type { SessionUser } from "@/lib/auth";
 const WORKSPACE_NAV = [
   { href: "/", label: "概览", icon: LayoutDashboard },
   { href: "/projects", label: "项目", icon: FolderKanban },
+  { href: "/teams", label: "团队", icon: Users },
   { href: "/assets", label: "资产库", icon: Images },
   { href: "/runs", label: "运行记录", icon: Clapperboard }
 ];

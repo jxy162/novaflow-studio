@@ -1,4 +1,7 @@
-﻿export type GenerationRequest = {
+export type GenerationKind = "video" | "image";
+
+export type GenerationRequest = {
+  kind?: GenerationKind;
   model: string;
   prompt: string;
   negativePrompt?: string;
@@ -6,6 +9,8 @@
   duration?: number;
   aspectRatio?: string;
   resolution?: string;
+  width?: number;
+  height?: number;
   seed?: number;
   count?: number;
   extra?: Record<string, unknown>;
@@ -34,6 +39,8 @@ export type FieldMap = {
   duration?: string;
   aspectRatio?: string;
   resolution?: string;
+  width?: string;
+  height?: string;
   seed?: string;
 };
 
@@ -49,6 +56,8 @@ export function applyFieldMap(
     duration: "duration",
     aspectRatio: "aspect_ratio",
     resolution: "resolution",
+    width: "width",
+    height: "height",
     seed: "seed",
     ...fieldMap
   };
@@ -59,6 +68,8 @@ export function applyFieldMap(
   if (request.duration) body[map.duration] = request.duration;
   if (request.aspectRatio) body[map.aspectRatio] = request.aspectRatio;
   if (request.resolution) body[map.resolution] = request.resolution;
+  if (request.width) body[map.width] = request.width;
+  if (request.height) body[map.height] = request.height;
   if (typeof request.seed === "number") body[map.seed] = request.seed;
   return body;
 }
