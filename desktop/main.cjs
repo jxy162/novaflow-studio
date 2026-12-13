@@ -8,6 +8,12 @@ const path = require("node:path");
 const postgresManager = app.isPackaged
   ? require(path.join(process.resourcesPath, "runtime", "postgres-manager.bundle.cjs"))
   : require("./postgres-manager.cjs");
+let updaterModule = null;
+try {
+  updaterModule = require("./updater.bundle.cjs");
+} catch (error) {
+  console.warn("Updater bundle is unavailable. Run pnpm desktop:updater or pnpm desktop:prepare.");
+}
 
 const APP_NAME = "NovaFlow Studio";
 app.setName(APP_NAME);
@@ -243,6 +249,7 @@ async function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      preload: path.join(__dirname, "preload.cjs"),
       devTools: !app.isPackaged
     }
   });
@@ -292,6 +299,7 @@ app.whenReady().then(async () => {
   const logsDir = path.join(app.getPath("userData"), "logs");
   await fsp.mkdir(logsDir, { recursive: true });
   logFilePath = path.join(logsDir, "desktop.log");
+  updaterModule?.setupAutoUpdater?.({ getWindow: () => mainWindow, log });
   await createWindow();
 });
 

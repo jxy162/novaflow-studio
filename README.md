@@ -39,7 +39,7 @@
 
 ## Windows 桌面版
 
-[下载 v1.5.7 Windows 安装包](https://github.com/jxy162/novaflow-studio/releases/tag/v1.5.7)
+[下载最新 Windows 安装包](https://github.com/jxy162/novaflow-studio/releases/latest)
 
 桌面安装版无需 Docker、Node.js 或 PostgreSQL，安装后可直接运行：
 
@@ -57,8 +57,9 @@ pnpm desktop:run
 pnpm desktop:dist
 ```
 
-安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.5.7` 的 Windows 安装包约 190 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
+安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.6.0` 的 Windows 安装包约 196 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
 
+> 自动更新：Windows 安装版会从 GitHub Releases 检查更新，支持后台下载、应用内进度显示、退出时自动安装，以及「关于与更新」页面手动检查。
 > 升级说明：`v1.5.7` 安装器会自动关闭旧实例，并使用 Windows 长路径前缀清理早期版本遗留的 `.pnpm` 目录，已实测 `1.4.2 → 1.5.7` 覆盖升级通过。只有在安装目录处于异常损坏状态、自动清理仍失败时，才需要先手动运行旧版 `Uninstall NovaFlow Studio.exe /S`。
 
 ## 快速开始

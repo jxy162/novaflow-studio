@@ -1,6 +1,6 @@
 {
   "name": "novaflow-studio",
-  "version": "1.5.7",
+  "version": "1.6.0",
   "private": true,
   "description": "Lightweight node-based AI video studio with self-hosted web and Windows desktop editions",
   "license": "MIT",
@@ -18,10 +18,12 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "setup": "node scripts/setup.mjs",
-    "desktop:prepare": "pnpm desktop:icons && pnpm build && node scripts/build-desktop-runtime.mjs",
+    "desktop:prepare": "pnpm desktop:icons && pnpm desktop:updater && pnpm build && node scripts/build-desktop-runtime.mjs",
     "desktop:run": "electron desktop/main.cjs",
     "desktop:dist": "pnpm desktop:prepare && electron-builder --win nsis",
-    "desktop:icons": "node scripts/build-icons.mjs"
+    "desktop:icons": "node scripts/build-icons.mjs",
+    "desktop:updater": "node scripts/build-desktop-updater.mjs",
+    "desktop:publish": "pnpm desktop:prepare && electron-builder --win nsis --publish always"
   },
   "dependencies": {
     "@dagrejs/dagre": "^1.1.5",
@@ -60,6 +62,7 @@
     "@types/three": "^0.187.0",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "^0.27.7",
     "png-to-ico": "3.0.2",
     "tailwindcss": "^4.1.17",

@@ -39,4 +39,9 @@ nsis:
   shortcutName: NovaFlow Studio
   uninstallDisplayName: NovaFlow Studio
   deleteAppDataOnUninstall: false
+publish:
+  provider: github
+  owner: jxy162
+  repo: novaflow-studio
+  releaseType: release
 npmRebuild: false

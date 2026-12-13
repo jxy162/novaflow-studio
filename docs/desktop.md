@@ -55,7 +55,7 @@ pnpm desktop:dist
 输出：
 
 ```text
-release\NovaFlow-Studio-Setup-1.5.7.exe
+release\NovaFlow-Studio-Setup-1.6.0.exe
 ```
 
 ## 图标
@@ -66,7 +66,27 @@ release\NovaFlow-Studio-Setup-1.5.7.exe
 pnpm desktop:icons
 ```
 
-## 故障排查
+## 自动更新
+
+Windows 安装版通过 GitHub Releases 自动更新：
+
+1. 应用启动后 12 秒自动检查 `jxy162/novaflow-studio` 的最新 Release；
+2. 发现新版本后自动下载更新包；
+3. 设置页「关于与更新」显示下载进度；
+4. 下载完成后可立即重启安装，或在退出应用时自动安装；
+5. 手动检查更新也在「关于与更新」页面。
+
+发布新版本时需要把以下文件一起上传到 GitHub Release：
+
+```text
+NovaFlow-Studio-Setup-<version>.exe
+NovaFlow-Studio-Setup-<version>.exe.blockmap
+latest.yml
+```
+
+缺少 `latest.yml` 或 blockmap 时，应用内自动更新无法工作。
+
+
 
 ### 安装或升级时提示 Failed to uninstall old application files
 

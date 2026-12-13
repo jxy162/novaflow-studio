@@ -8,6 +8,7 @@ import {
   Clapperboard,
   FolderKanban,
   Images,
+  Info,
   LayoutDashboard,
   LogOut,
   Plus,
@@ -26,7 +27,8 @@ const WORKSPACE_NAV = [
   { href: "/projects", label: "项目", icon: FolderKanban },
   { href: "/teams", label: "团队", icon: Users },
   { href: "/assets", label: "资产库", icon: Images },
-  { href: "/runs", label: "运行记录", icon: Clapperboard }
+  { href: "/runs", label: "运行记录", icon: Clapperboard },
+  { href: "/about", label: "关于与更新", icon: Info }
 ];
 
 const ADMIN_NAV = [
