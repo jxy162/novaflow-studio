@@ -110,6 +110,22 @@ mkdirSync(flatModules, { recursive: true });
 for (const [name, pkg] of packages) {
   copyPackage(pkg.dir, join(flatModules, name));
 }
+
+// Next.js standalone tracing can drop the libvips DLLs from sharp's platform package.
+// Copy the complete workspace sharp install (including @img/sharp-win32-x64/lib/*.dll)
+// so the externalized worker can load sharp in the installed desktop runtime.
+const sharpPackageDir = resolvePath(dirname(require.resolve("sharp")), "..");
+const sharpPlatformDir = join(sharpPackageDir, "..", "@img", "sharp-win32-x64");
+const sharpOverrides = [
+  ["sharp", sharpPackageDir],
+  ["@img/sharp-win32-x64", sharpPlatformDir]
+];
+for (const [name, source] of sharpOverrides) {
+  if (!existsSync(source)) throw new Error(`Missing workspace sharp dependency: ${name}`);
+  const target = join(flatModules, name);
+  rmSync(target, { recursive: true, force: true });
+  copyPackage(source, target);
+}
 for (const required of ["next", "@swc/helpers", "pg-types", "@img/sharp-win32-x64"]) {
   if (!existsSync(join(flatModules, required))) {
     throw new Error(`Desktop runtime is missing required module: ${required}`);
