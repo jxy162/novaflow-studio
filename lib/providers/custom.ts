@@ -1,6 +1,7 @@
-﻿import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
+import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
+import { resolveGenerationEndpoint, type ResolvedEndpoint } from "./config";
 
 type PlaceholderMap = Record<string, unknown>;
 
@@ -8,7 +9,7 @@ function renderValue(value: unknown, values: PlaceholderMap): unknown {
   if (typeof value === "string") {
     const exact = value.match(/^\{\{\s*([\w.]+)\s*\}\}$/);
     if (exact) return values[exact[1]] ?? "";
-    return value.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key: string) => String(values[key] ?? ""));
+    return value.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, key: string) => String(values[key] ?? ""));
   }
   if (Array.isArray(value)) return value.map((item) => renderValue(item, values));
   if (value && typeof value === "object") {
@@ -24,6 +25,304 @@ function parseBody(value: unknown, values: PlaceholderMap) {
   return JSON.stringify(renderValue(value ?? {}, values));
 }
 
+function numberOrUndefined(value: unknown) {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function aliyunSize(request: GenerationRequest) {
+  const width = numberOrUndefined(request.width);
+  const height = numberOrUndefined(request.height);
+  if (width && height) return `${width}*${height}`;
+  const ratio = request.aspectRatio || "1:1";
+  const map: Record<string, [number, number]> = {
+    "1:1": [1024, 1024],
+    "4:3": [1152, 864],
+    "3:4": [864, 1152],
+    "16:9": [1280, 720],
+    "9:16": [720, 1280],
+    "21:9": [1680, 720]
+  };
+  const [w, h] = map[ratio] || map["1:1"];
+  return `${w}*${h}`;
+}
+
+function openaiSize(request: GenerationRequest) {
+  const width = numberOrUndefined(request.width);
+  const height = numberOrUndefined(request.height);
+  if (width && height) return `${width}x${height}`;
+  const ratio = request.aspectRatio || "1:1";
+  if (ratio === "16:9" || ratio === "21:9") return "1792x1024";
+  if (ratio === "9:16") return "1024x1792";
+  return "1024x1024";
+}
+
+function cleanExtra(extra: Record<string, unknown> | undefined) {
+  const result: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(extra || {})) {
+    if (key.startsWith("camera_") || key === "image_url" || key === "imageUrl") continue;
+    if (value === undefined) continue;
+    result[key] = value;
+  }
+  return result;
+}
+
+function aliyunBody(request: GenerationRequest) {
+  const extra = cleanExtra(request.extra);
+  if (request.kind === "image") {
+    const content = request.imageUrl
+      ? [{ text: request.prompt }, { image: request.imageUrl }]
+      : [{ text: request.prompt }];
+    return {
+      model: request.model,
+      input: { messages: [{ role: "user", content }] },
+      parameters: {
+        size: aliyunSize(request),
+        n: request.count || 1,
+        ...(typeof request.seed === "number" ? { seed: request.seed } : {}),
+        ...(request.negativePrompt ? { negative_prompt: request.negativePrompt } : {}),
+        prompt_extend: extra.prompt_extend ?? true,
+        watermark: extra.watermark ?? false,
+        ...extra
+      }
+    };
+  }
+  return {
+    model: request.model,
+    input: {
+      prompt: request.prompt,
+      ...(request.negativePrompt ? { negative_prompt: request.negativePrompt } : {}),
+      ...(request.imageUrl
+        ? { media: [{ type: "first_frame", url: request.imageUrl }] }
+        : {})
+    },
+    parameters: {
+      resolution: String(request.resolution || "720p").toUpperCase(),
+      duration: request.duration || 5,
+      ...(typeof request.seed === "number" ? { seed: request.seed } : {}),
+      prompt_extend: extra.prompt_extend ?? true,
+      watermark: extra.watermark ?? false,
+      ...extra
+    }
+  };
+}
+
+function openaiImageBody(request: GenerationRequest) {
+  return {
+    model: request.model,
+    prompt: request.prompt,
+    n: request.count || 1,
+    size: openaiSize(request),
+    response_format: "url",
+    ...cleanExtra(request.extra)
+  };
+}
+
+function volcengineBody(request: GenerationRequest) {
+  if (request.kind === "image") {
+    return {
+      model: request.model,
+      prompt: request.prompt,
+      size: openaiSize(request),
+      response_format: "url",
+      ...cleanExtra(request.extra)
+    };
+  }
+  const content: Record<string, unknown>[] = [{ type: "text", text: request.prompt }];
+  if (request.imageUrl) {
+    content.push({ type: "image_url", image_url: { url: request.imageUrl }, role: "reference_image" });
+  }
+  return {
+    model: request.model,
+    content,
+    ratio: request.aspectRatio || "16:9",
+    duration: request.duration || 5,
+    watermark: false,
+    ...cleanExtra(request.extra)
+  };
+}
+
+function zhipuBody(request: GenerationRequest) {
+  if (request.kind === "image") {
+    return {
+      model: request.model,
+      prompt: request.prompt,
+      size: openaiSize(request),
+      ...cleanExtra(request.extra)
+    };
+  }
+  return {
+    model: request.model,
+    prompt: request.prompt,
+    ...(request.imageUrl ? { image_url: request.imageUrl } : {}),
+    ...cleanExtra(request.extra)
+  };
+}
+
+export function buildProviderBody(endpoint: ResolvedEndpoint, request: GenerationRequest, values: PlaceholderMap) {
+  const protocol = endpoint.protocol;
+  if (
+    request.requestBodyOverride !== undefined &&
+    request.requestBodyOverride !== null &&
+    request.requestBodyOverride !== "" &&
+    (typeof request.requestBodyOverride !== "object" || Object.keys(request.requestBodyOverride as object).length > 0)
+  ) {
+    return parseBody(request.requestBodyOverride, values);
+  }
+  if (
+    endpoint.createBody !== undefined &&
+    endpoint.createBody !== null &&
+    endpoint.createBody !== "" &&
+    (typeof endpoint.createBody !== "object" || Object.keys(endpoint.createBody as object).length > 0)
+  ) {
+    return parseBody(endpoint.createBody, values);
+  }
+  if (protocol === "aliyun-dashscope") return JSON.stringify(aliyunBody(request));
+  if (protocol === "volcengine-ark") return JSON.stringify(volcengineBody(request));
+  if (protocol === "zhipu") return JSON.stringify(zhipuBody(request));
+  if (protocol === "openai-compatible" || protocol === "siliconflow") {
+    return JSON.stringify(request.kind === "image" ? openaiImageBody(request) : {
+      model: request.model,
+      prompt: request.prompt,
+      duration: request.duration || 5,
+      aspect_ratio: request.aspectRatio || "16:9",
+      ...cleanExtra(request.extra)
+    });
+  }
+  return JSON.stringify({
+    model: request.model,
+    prompt: request.prompt,
+    ...(request.negativePrompt ? { negative_prompt: request.negativePrompt } : {}),
+    ...(request.imageUrl ? { image_url: request.imageUrl } : {}),
+    ...(request.duration ? { duration: request.duration } : {}),
+    ...(request.aspectRatio ? { aspect_ratio: request.aspectRatio } : {}),
+    ...(request.resolution ? { resolution: request.resolution } : {}),
+    ...(request.width ? { width: request.width } : {}),
+    ...(request.height ? { height: request.height } : {}),
+    ...(typeof request.seed === "number" ? { seed: request.seed } : {}),
+    ...(request.count ? { count: request.count } : {}),
+    ...cleanExtra(request.extra)
+  });
+}
+
+const IMAGE_RESULT_PATHS = [
+  "data.0.url",
+  "data[0].url",
+  "images.0.url",
+  "images[0].url",
+  "output.results.0.url",
+  "output.results[0].url",
+  "output.choices.0.message.content.0.image",
+  "result.images.0.url",
+  "result.url",
+  "url"
+];
+
+const VIDEO_RESULT_PATHS = [
+  "output.video_url",
+  "output.video.url",
+  "output.results.0.video_url",
+  "output.results[0].video_url",
+  "content.video_url",
+  "data.video_url",
+  "data.output.video_url",
+  "data.0.video_url",
+  "videos.0.url",
+  "video_url",
+  "result.video_url",
+  "result.url",
+  "url"
+];
+
+export function resultPathsFor(endpoint: ResolvedEndpoint) {
+  const fallbacks = endpoint.kind === "image" ? IMAGE_RESULT_PATHS : VIDEO_RESULT_PATHS;
+  return [...new Set([...(endpoint.resultUrlPaths || []), ...fallbacks].filter(Boolean))];
+}
+
+function firstAtPaths(value: unknown, paths: string[]) {
+  for (const path of paths) {
+    const found = getPath(value, path);
+    if (found !== undefined && found !== null && found !== "") return found;
+  }
+  return undefined;
+}
+
+function urlsFromValue(value: unknown) {
+  if (typeof value === "string") return /^https?:\/\//i.test(value) ? [value] : [];
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      if (typeof item === "string") return /^https?:\/\//i.test(item) ? [item] : [];
+      return collectMediaUrls(item);
+    });
+  }
+  return collectMediaUrls(value);
+}
+
+function appendQueryAuth(url: string, endpoint: ResolvedEndpoint, apiKey: string) {
+  if (!apiKey || endpoint.authType !== "query") return url;
+  const parsed = new URL(url);
+  parsed.searchParams.set(endpoint.authQueryParam || "api_key", apiKey);
+  return parsed.toString();
+}
+
+function buildHeaders(
+  endpoint: ResolvedEndpoint,
+  apiKey: string,
+  values: PlaceholderMap,
+  purpose: "create" | "status" = "create"
+) {
+  const headers: Record<string, string> = {
+    Accept: "application/json",
+    ...endpoint.headers
+  };
+  if (purpose === "create") {
+    headers["Content-Type"] = "application/json";
+  } else {
+    for (const key of Object.keys(headers)) {
+      const lower = key.toLowerCase();
+      if (lower === "x-dashscope-async" || lower === "content-type") delete headers[key];
+    }
+  }
+  if (apiKey && endpoint.authType === "bearer") {
+    headers.Authorization = `${endpoint.authPrefix ?? "Bearer "}${apiKey}`;
+  }
+  if (apiKey && endpoint.authType === "header") {
+    headers[endpoint.authHeader || "X-API-Key"] = `${endpoint.authPrefix || ""}${apiKey}`;
+  }
+  return renderValue(headers, values) as Record<string, string>;
+}
+
+function idFromResponse(body: unknown, endpoint: ResolvedEndpoint) {
+  const paths = [
+    endpoint.idPath,
+    "output.task_id",
+    "task_id",
+    "id",
+    "data.task_id",
+    "data.id",
+    "request_id"
+  ].filter(Boolean);
+  return String(firstAtPaths(body, paths) ?? "");
+}
+
+function statusFromResponse(body: unknown, endpoint: ResolvedEndpoint) {
+  const paths = [
+    endpoint.statusPath,
+    "output.task_status",
+    "task_status",
+    "status",
+    "data.status",
+    "data.task_status",
+    "task.status"
+  ].filter(Boolean);
+  return String(firstAtPaths(body, paths) ?? "");
+}
+
+function extractUrls(body: unknown, endpoint: ResolvedEndpoint) {
+  const configured = firstAtPaths(body, resultPathsFor(endpoint));
+  const urls = configured ? urlsFromValue(configured) : collectMediaUrls(body);
+  return [...new Set(urls)];
+}
+
 export async function generateCustom(
   provider: ProviderRow,
   apiKey: string,
@@ -32,19 +331,20 @@ export async function generateCustom(
   signal?: AbortSignal
 ): Promise<GenerationResult> {
   const config = provider.config;
-  const createUrl = String(config.createUrl || "");
-  if (!createUrl) throw new Error("Custom provider is missing config.createUrl");
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    ...(config.headers as Record<string, string> | undefined)
-  };
-  const authType = String(config.authType || "bearer");
-  if (apiKey && authType === "bearer") headers.Authorization = `Bearer ${apiKey}`;
-  if (apiKey && authType === "header") {
-    headers[String(config.authHeader || "X-API-Key")] = `${String(config.authPrefix || "")}${apiKey}`;
-  }
+  const kind = request.kind ?? "video";
+  const resolved = resolveGenerationEndpoint(config, kind, request.model);
+  const endpoint: ResolvedEndpoint = request.endpointOverride
+    ? {
+        ...resolved,
+        ...request.endpointOverride,
+        headers: {
+          ...resolved.headers,
+          ...((request.endpointOverride.headers as Record<string, string> | undefined) || {})
+        }
+      }
+    : resolved;
 
-  const baseValues: PlaceholderMap = {
+  const values: PlaceholderMap = {
     apiKey,
     model: request.model,
     prompt: request.prompt,
@@ -56,94 +356,106 @@ export async function generateCustom(
     seed: request.seed ?? "",
     width: request.width ?? "",
     height: request.height ?? "",
-    kind: request.kind ?? "video",
+    kind,
     count: request.count ?? 1,
     ...request.extra
   };
 
-  const createTarget = String(renderValue(createUrl, baseValues));
+  const headers = buildHeaders(endpoint, apiKey, values, "create");
+  const createTarget = appendQueryAuth(String(renderValue(endpoint.createUrl, values)), endpoint, apiKey);
+  const createMethod = String(endpoint.createMethod || "POST").toUpperCase();
+  const body = ["GET", "HEAD"].includes(createMethod) ? undefined : buildProviderBody(endpoint, request, values);
+  await onProgress?.(`Calling ${endpoint.protocol} ${kind} endpoint`);
   const createResponse = await providerFetch(createTarget, {
-    method: String(config.createMethod || "POST"),
-    headers: renderValue(headers, baseValues) as Record<string, string>,
-    body: ["GET", "HEAD"].includes(String(config.createMethod || "POST").toUpperCase())
-      ? undefined
-      : parseBody(config.createBody, baseValues),
+    method: createMethod,
+    headers,
+    body,
     signal
   });
   const created = await readProviderJson(createResponse);
-  const idPath = String(config.idPath || "id");
-  const requestId = String(getPath(created, idPath) ?? "");
-  const resultUrlPath = String(config.resultUrlPath || "");
-  const statusUrlTemplate = String(config.statusUrl || "");
+  const requestId = idFromResponse(created, endpoint);
 
-  if (!statusUrlTemplate) {
-    const configured = resultUrlPath ? getPath(created, resultUrlPath) : undefined;
-    const urls =
-      typeof configured === "string"
-        ? [configured]
-        : Array.isArray(configured)
-          ? configured.filter((item): item is string => typeof item === "string")
-          : collectMediaUrls(created);
-    if (!urls.length) throw new Error("Custom provider returned no result URL");
-    return { urls, raw: created, requestId: requestId || undefined, usage: extractProviderUsage(created, config) ?? undefined };
+  if (!endpoint.statusUrl) {
+    const urls = extractUrls(created, endpoint);
+    if (!urls.length) {
+      throw new Error(
+        `Provider returned no ${kind} URL. Tried result paths: ${resultPathsFor(endpoint).join(", ")}`
+      );
+    }
+    return {
+      urls,
+      raw: created,
+      requestId: requestId || undefined,
+      usage: extractProviderUsage(created, config) ?? undefined
+    };
   }
 
-  if (!requestId) throw new Error(`Custom provider response is missing "${idPath}"`);
-  const statusUrl = String(renderValue(statusUrlTemplate, { ...baseValues, id: requestId }));
-  const successValues = (config.successValues as string[] | undefined)?.map((item) => item.toLowerCase()) || [
-    "succeeded",
-    "completed",
-    "success",
-    "done"
-  ];
-  const failureValues = (config.failureValues as string[] | undefined)?.map((item) => item.toLowerCase()) || [
-    "failed",
-    "error",
-    "cancelled",
-    "canceled"
-  ];
-  const statusPath = String(config.statusPath || "status");
-  const timeoutMs = Number(config.timeoutSeconds || 1800) * 1000;
+  if (!requestId) {
+    const immediateUrls = extractUrls(created, endpoint);
+    if (immediateUrls.length) {
+      return {
+        urls: immediateUrls,
+        raw: created,
+        usage: extractProviderUsage(created, config) ?? undefined
+      };
+    }
+    throw new Error(`Provider response is missing the task id at "${endpoint.idPath}"`);
+  }
+
+  const statusTarget = appendQueryAuth(
+    String(renderValue(endpoint.statusUrl, { ...values, id: requestId })),
+    endpoint,
+    apiKey
+  );
+  const successValues = (endpoint.successValues || []).map((item) => item.toLowerCase());
+  const failureValues = (endpoint.failureValues || []).map((item) => item.toLowerCase());
+  const timeoutMs = Math.max(10, Number(endpoint.timeoutSeconds || 1800)) * 1000;
   const started = Date.now();
   let lastStatus = "";
 
   while (Date.now() - started < timeoutMs) {
-    await abortableSleep(Math.max(1, Number(config.pollIntervalSeconds || 3)) * 1000, signal);
     signal?.throwIfAborted();
-    const response = await providerFetch(statusUrl, {
-      method: String(config.statusMethod || "GET"),
-      headers: renderValue(headers, { ...baseValues, id: requestId }) as Record<string, string>,
+    const response = await providerFetch(statusTarget, {
+      method: String(endpoint.statusMethod || "GET").toUpperCase(),
+      headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status"),
       signal
     });
     const state = await readProviderJson(response);
-    const status = String(getPath(state, statusPath) ?? "").toLowerCase();
+    const status = statusFromResponse(state, endpoint);
+    const normalized = status.toLowerCase();
     if (status !== lastStatus) {
       lastStatus = status;
-      await onProgress?.(`自定义 API 状态：${status || "unknown"}`);
+      await onProgress?.(`${endpoint.protocol} task ${status || "unknown"}`);
     }
-    if (failureValues.includes(status)) {
-      throw new Error(`Custom provider generation failed: ${JSON.stringify(state).slice(0, 1200)}`);
+    if (failureValues.includes(normalized)) {
+      throw new Error(`Provider generation failed: ${JSON.stringify(state).slice(0, 1200)}`);
     }
-    if (successValues.includes(status)) {
+    if (successValues.includes(normalized) || (!normalized && extractUrls(state, endpoint).length)) {
       let final = state;
-      if (config.resultUrl) {
-        const resultUrl = String(renderValue(config.resultUrl, { ...baseValues, id: requestId }));
-        const resultResponse = await providerFetch(resultUrl, {
-          headers: renderValue(headers, { ...baseValues, id: requestId }) as Record<string, string>,
+      if (endpoint.resultUrl) {
+        const resultTarget = appendQueryAuth(
+          String(renderValue(endpoint.resultUrl, { ...values, id: requestId })),
+          endpoint,
+          apiKey
+        );
+        const resultResponse = await providerFetch(resultTarget, {
+          headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status"),
           signal
         });
         final = await readProviderJson(resultResponse);
       }
-      const configured = resultUrlPath ? getPath(final, resultUrlPath) : undefined;
-      const urls =
-        typeof configured === "string"
-          ? [configured]
-          : Array.isArray(configured)
-            ? configured.filter((item): item is string => typeof item === "string")
-            : collectMediaUrls(final);
-      if (!urls.length) throw new Error("Custom provider completed without a downloadable result URL");
-      return { urls, raw: final, requestId, usage: extractProviderUsage(final, config) ?? undefined };
+      const urls = extractUrls(final, endpoint);
+      if (!urls.length) {
+        throw new Error(`Provider completed without a downloadable ${kind} URL`);
+      }
+      return {
+        urls,
+        raw: final,
+        requestId,
+        usage: extractProviderUsage(final, config) ?? undefined
+      };
     }
+    await abortableSleep(Math.max(1, Number(endpoint.pollIntervalSeconds || 3)) * 1000, signal);
   }
   throw new Error("Custom provider generation timed out");
 }

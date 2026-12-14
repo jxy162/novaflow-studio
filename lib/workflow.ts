@@ -232,6 +232,8 @@ function videoConfig(overrides: Record<string, unknown> = {}) {
     cameraIntensity: 5,
     cameraDescription: "",
     extra: {},
+    endpointOverride: {},
+    requestBodyOverride: "",
     ...overrides
   };
 }
@@ -249,6 +251,8 @@ function imageConfig(overrides: Record<string, unknown> = {}) {
     seed: "",
     count: 1,
     extra: {},
+    endpointOverride: {},
+    requestBodyOverride: "",
     ...overrides
   };
 }

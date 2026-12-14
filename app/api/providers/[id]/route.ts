@@ -1,23 +1,36 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { encryptSecret } from "@/lib/crypto";
 import { query, withTransaction } from "@/lib/db";
 import { requireAdminUser } from "@/lib/api-auth";
 import { assertMutationOrigin, HttpError, jsonError } from "@/lib/http";
-import { PROVIDER_KINDS } from "@/lib/types";
-import { prepareProviderConfig } from "@/lib/providers/config";
+import { PROVIDER_KINDS, type ProviderKind } from "@/lib/types";
+import { endpointSummary, prepareProviderConfig } from "@/lib/providers/config";
 
 export const runtime = "nodejs";
 
 type Context = { params: Promise<{ id: string }> };
 
 function publicProvider(row: Record<string, unknown>) {
+  const prepared = prepareProviderConfig(
+    row.kind as ProviderKind,
+    row.base_url as string | null,
+    (row.config || {}) as Record<string, unknown>
+  );
   return {
     id: row.id,
     name: row.name,
     kind: row.kind,
     baseUrl: row.base_url,
-    config: row.config,
+    config: prepared.config,
+    configError: prepared.error,
+    configWarnings: prepared.warnings || [],
+    protocol: prepared.protocol || prepared.config.protocol || row.kind,
+    endpointErrors: prepared.endpointErrors || {},
+    resolvedEndpoints: endpointSummary(
+      prepared.config,
+      String(prepared.config.defaultModel || "")
+    ),
     hasSecret: Boolean(row.secret_ciphertext),
     isDefault: Boolean(row.is_default),
     notes: row.notes || "",

@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/primitives";
 import { NODE_DEFINITIONS } from "@/lib/workflow";
+import { NODE_DEFAULT_CONFIG } from "@/lib/node-defaults";
 import { getProviderModels } from "@/lib/provider-presets";
 import { modelModeLabel, modelSupportsImage, modelSupportsVideo, type ProviderPublic, type ProviderModel } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -50,6 +51,7 @@ export function NodeInspector({
   assets,
   incomingVideoCount = 0,
   onChange,
+  onReplaceConfig,
   onDelete,
   onAssetAdded,
   onClose
@@ -59,6 +61,7 @@ export function NodeInspector({
   assets: StudioAsset[];
   incomingVideoCount?: number;
   onChange: (patch: Record<string, unknown>, label?: string) => void;
+  onReplaceConfig?: (config: Record<string, unknown>) => void;
   onDelete: () => void;
   onAssetAdded: (asset: StudioAsset) => void;
   onClose?: () => void;
@@ -207,6 +210,12 @@ export function NodeInspector({
             <InfoBox>输出节点决定本次运行的最终资产。若存在多个输出节点，会全部执行。</InfoBox>
           </>
         ) : null}
+
+        <AllConfigJson
+          nodeType={node.data.nodeType}
+          config={config}
+          onChange={onReplaceConfig || ((next) => onChange(next))}
+        />
       </div>
     </div>
   );
@@ -583,7 +592,21 @@ function ImageGenFields({
       </Field>
       <div className="grid grid-cols-2 gap-3">
         <Field label="画幅">
-          <Select value={String(config.aspectRatio || "1:1")} onChange={(event) => onChange({ aspectRatio: event.target.value })}>
+          <Select
+            value={String(config.aspectRatio || "1:1")}
+            onChange={(event) => {
+              const ratio = event.target.value;
+              const dimensions: Record<string, [number, number]> = {
+                "1:1": [1024, 1024],
+                "16:9": [1280, 720],
+                "9:16": [720, 1280],
+                "4:3": [1152, 864],
+                "3:4": [864, 1152]
+              };
+              const [width, height] = dimensions[ratio] || dimensions["1:1"];
+              onChange({ aspectRatio: ratio, width, height });
+            }}
+          >
             <option value="1:1">1:1 方形</option>
             <option value="16:9">16:9 横屏</option>
             <option value="9:16">9:16 竖屏</option>
@@ -855,6 +878,71 @@ function TimelineClipJson({
         placeholder={'[{"trimStart":0,"trimEnd":5,"speed":1,"volume":1,"muted":false,"transition":"fade"}]'}
       />
     </Field>
+  );
+}
+
+function AllConfigJson({
+  nodeType,
+  config,
+  onChange
+}: {
+  nodeType: keyof typeof NODE_DEFAULT_CONFIG;
+  config: Record<string, unknown>;
+  onChange: (config: Record<string, unknown>) => void;
+}) {
+  const [value, setValue] = useState(() => JSON.stringify(config, null, 2));
+  const [invalid, setInvalid] = useState(false);
+  useEffect(() => {
+    if (!invalid) setValue(JSON.stringify(config, null, 2));
+  }, [config, invalid]);
+  return (
+    <div className="rounded-xl border border-white/[0.075] bg-white/[0.015] p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div>
+          <div className="text-[10px] font-medium text-[var(--muted-strong)]">全部节点配置（JSON）</div>
+          <div className="mt-0.5 text-[9px] leading-4 text-[var(--subtle)]">
+            可直接编辑该节点的完整 config，包括模型、端点覆盖、请求体覆盖和高级参数。
+          </div>
+        </div>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const next = { ...NODE_DEFAULT_CONFIG[nodeType], ...config };
+              onChange(next);
+              setValue(JSON.stringify(next, null, 2));
+            }}
+            className="rounded-lg border border-[var(--accent)]/20 px-2 py-1 text-[9px] text-[var(--accent)] hover:bg-[var(--accent)]/[0.05]"
+          >
+            系统补齐
+          </button>
+          <button
+            type="button"
+            onClick={() => setValue(JSON.stringify(config, null, 2))}
+            className="rounded-lg border border-white/[0.08] px-2 py-1 text-[9px] text-[var(--subtle)] hover:text-white"
+          >
+            刷新
+          </button>
+        </div>
+      </div>
+      <Textarea
+        value={value}
+        onChange={(event) => {
+          setValue(event.target.value);
+          try {
+            const parsed = JSON.parse(event.target.value || "{}");
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+            setInvalid(false);
+            onChange(parsed as Record<string, unknown>);
+          } catch {
+            setInvalid(true);
+          }
+        }}
+        className={cn("min-h-56 font-mono text-[9px] leading-4", invalid && "border-red-400/35")}
+        spellCheck={false}
+      />
+      {invalid ? <div className="mt-1 text-[9px] text-red-300">JSON 格式错误，尚未写入节点配置。</div> : null}
+    </div>
   );
 }
 

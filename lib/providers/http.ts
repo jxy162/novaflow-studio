@@ -1,4 +1,4 @@
-﻿import { lookup } from "node:dns/promises";
+import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { env } from "../env";
 
@@ -39,6 +39,16 @@ export async function assertSafeOutboundUrl(value: string) {
 export async function providerFetch(url: string, init: RequestInit = {}, timeoutMs = 120_000) {
   await assertSafeOutboundUrl(url);
   const headers = new Headers(init.headers);
+  if (process.env.NOVAFLOW_DEBUG_PROVIDER === "1") {
+    console.log(JSON.stringify({
+      debug: "provider-fetch",
+      url,
+      method: init.method || "GET",
+      headerNames: [...headers.keys()],
+      hasAuthorization: headers.has("authorization"),
+      hasAsyncHeader: headers.has("x-dashscope-async")
+    }));
+  }
   headers.set("Accept", headers.get("Accept") || "application/json");
   headers.set("User-Agent", "NovaFlow-Studio/1.0");
   const timeoutSignal = AbortSignal.timeout(timeoutMs);

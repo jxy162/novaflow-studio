@@ -807,7 +807,19 @@ async function executeNode(
         height: configNumber(node, "height"),
         seed: configNumber(node, "seed"),
         count,
-        extra: extra && typeof extra === "object" && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {}
+        extra: extra && typeof extra === "object" && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {},
+        ...(node.data.config.endpointOverride && typeof node.data.config.endpointOverride === "object" && !Array.isArray(node.data.config.endpointOverride)
+          ? { endpointOverride: node.data.config.endpointOverride as Record<string, unknown> }
+          : {}),
+        ...(node.data.config.requestBodyOverride !== undefined && node.data.config.requestBodyOverride !== ""
+          ? {
+              requestBodyOverride:
+                typeof node.data.config.requestBodyOverride === "string" ||
+                (node.data.config.requestBodyOverride && typeof node.data.config.requestBodyOverride === "object" && !Array.isArray(node.data.config.requestBodyOverride))
+                  ? (node.data.config.requestBodyOverride as Record<string, unknown> | string)
+                  : undefined
+            }
+          : {})
       },
       async (message) => emit(run.id, message, "info", node.id),
       signal
@@ -857,7 +869,19 @@ async function executeNode(
         extra: {
           ...(extra && typeof extra === "object" && !Array.isArray(extra) ? (extra as Record<string, unknown>) : {}),
           ...(cameraPreset !== "none" ? { camera_motion: cameraPreset, camera_intensity: configNumber(node, "cameraIntensity") || 5 } : {})
-        }
+        },
+        ...(node.data.config.endpointOverride && typeof node.data.config.endpointOverride === "object" && !Array.isArray(node.data.config.endpointOverride)
+          ? { endpointOverride: node.data.config.endpointOverride as Record<string, unknown> }
+          : {}),
+        ...(node.data.config.requestBodyOverride !== undefined && node.data.config.requestBodyOverride !== ""
+          ? {
+              requestBodyOverride:
+                typeof node.data.config.requestBodyOverride === "string" ||
+                (node.data.config.requestBodyOverride && typeof node.data.config.requestBodyOverride === "object" && !Array.isArray(node.data.config.requestBodyOverride))
+                  ? (node.data.config.requestBodyOverride as Record<string, unknown> | string)
+                  : undefined
+            }
+          : {})
       },
       async (message) => emit(run.id, message, "info", node.id),
       signal
@@ -922,14 +946,12 @@ async function executeNode(
 
   if (node.type === "output") {
     const videos = incomingValues(graph, node.id, "video", outputs).flatMap((value) => value.videos || []);
-    const images = incomingValues(graph, node.id, "image", outputs).flatMap((value) => [
-      ...(value.imageList || []),
-      ...(value.image ? [value.image] : [])
-    ]);
-    const audios = incomingValues(graph, node.id, "audio", outputs).flatMap((value) => [
-      ...(value.audioList || []),
-      ...(value.audio ? [value.audio] : [])
-    ]);
+    const images = incomingValues(graph, node.id, "image", outputs)
+      .flatMap((value) => [...(value.imageList || []), ...(value.image ? [value.image] : [])])
+      .filter((item, index, list) => list.findIndex((candidate) => candidate.assetId === item.assetId) === index);
+    const audios = incomingValues(graph, node.id, "audio", outputs)
+      .flatMap((value) => [...(value.audioList || []), ...(value.audio ? [value.audio] : [])])
+      .filter((item, index, list) => list.findIndex((candidate) => candidate.assetId === item.assetId) === index);
     if (!videos.length && !images.length && !audios.length) throw new Error("输出节点没有收到媒体结果");
     return { videos, imageList: images, audioList: audios, raw: { output: true } };
   }

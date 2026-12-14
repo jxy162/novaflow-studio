@@ -1,4 +1,5 @@
-﻿import type { ProviderKind, ProviderModel } from "./types";
+import type { ProviderKind, ProviderModel } from "./types";
+import { inferProviderModelMode } from "./providers/capabilities";
 
 export const PROVIDER_CATEGORIES = [
   { id: "all", label: "全部" },
@@ -324,26 +325,43 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     color: "#ff8a65",
     models: [],
     config: {
-      createUrl: "",
-      createMethod: "POST",
-      authType: "header",
-      authHeader: "X-API-Key",
-      authPrefix: "",
-      headers: {},
-      createBody: {
-        model: "{{model}}",
-        prompt: "{{prompt}}",
-        image_url: "{{imageUrl}}",
-        duration: "{{duration}}",
-        aspect_ratio: "{{aspectRatio}}"
+      protocol: "auto",
+      autoFill: true,
+      apiBaseUrl: "",
+      modelsUrl: "",
+      auth: {
+        type: "bearer",
+        header: "Authorization",
+        prefix: "Bearer ",
+        queryParam: "api_key"
       },
-      idPath: "data.task_id",
-      statusUrl: "",
-      statusMethod: "GET",
-      statusPath: "data.status",
-      successValues: ["succeeded", "completed"],
-      failureValues: ["failed", "error", "cancelled"],
-      resultUrlPath: "data.output.video_url",
+      image: {
+        enabled: true,
+        requestMode: "auto",
+        createUrl: "",
+        createMethod: "POST",
+        statusUrl: "",
+        statusMethod: "GET",
+        idPath: "",
+        statusPath: "",
+        successValues: ["succeeded", "completed", "SUCCEEDED"],
+        failureValues: ["failed", "error", "cancelled", "canceled", "FAILED"],
+        resultUrlPaths: []
+      },
+      video: {
+        enabled: true,
+        requestMode: "auto",
+        createUrl: "",
+        createMethod: "POST",
+        statusUrl: "",
+        statusMethod: "GET",
+        idPath: "",
+        statusPath: "",
+        successValues: ["succeeded", "completed", "SUCCEEDED"],
+        failureValues: ["failed", "error", "cancelled", "canceled", "FAILED"],
+        resultUrlPaths: []
+      },
+      modelOverrides: {},
       usagePath: "data.usage",
       promptTokensPath: "prompt_tokens",
       completionTokensPath: "completion_tokens",
@@ -363,18 +381,25 @@ export function getProviderModels(config: Record<string, unknown> | undefined | 
   if (!Array.isArray(value)) return [];
   return value
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item))
-    .map((item) => ({
-      id: String(item.id || ""),
-      name: String(item.name || item.id || "未命名模型"),
-      mode:
+    .map((item) => {
+      const id = String(item.id || "");
+      const inferred = inferProviderModelMode(id, String(item.name || ""), String(item.description || ""));
+      const stored =
         item.mode === "image-to-video" ||
         item.mode === "both" ||
         item.mode === "text-to-video" ||
         item.mode === "text-to-image" ||
         item.mode === "image-to-image" ||
-        item.mode === "image-both"
+        item.mode === "image-both" ||
+        item.mode === "text" ||
+        item.mode === "audio" ||
+        item.mode === "unknown"
           ? (item.mode as ProviderModel["mode"])
-          : undefined,
+          : inferred;
+      return {
+      id,
+      name: String(item.name || item.id || "未命名模型"),
+      mode: stored === "both" && ["image-both", "text", "audio"].includes(inferred) ? inferred : stored,
       description: item.description ? String(item.description) : undefined,
       defaultDuration: Number(item.defaultDuration) || undefined,
       aspectRatio: item.aspectRatio ? String(item.aspectRatio) : undefined,
@@ -382,6 +407,7 @@ export function getProviderModels(config: Record<string, unknown> | undefined | 
       width: Number(item.width) || undefined,
       height: Number(item.height) || undefined,
       recommended: Boolean(item.recommended)
-    }))
+      };
+    })
     .filter((item) => item.id);
 }

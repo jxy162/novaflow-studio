@@ -5,6 +5,7 @@ import { generateFal } from "./fal";
 import { generateReplicate } from "./replicate";
 import { generateRunway } from "./runway";
 import type { GenerationKind, GenerationRequest, GenerationResult, ProviderRow } from "./types";
+import { prepareProviderConfig } from "./config";
 
 export async function getProvider(id: string) {
   if (!id) throw new Error("Please select a provider on the generation node");
@@ -14,7 +15,9 @@ export async function getProvider(id: string) {
   );
   const provider = result.rows[0];
   if (!provider) throw new Error("The selected provider no longer exists");
-  return provider;
+  const prepared = prepareProviderConfig(provider.kind, provider.base_url, provider.config || {});
+  if (prepared.error) throw new Error(`Provider "${provider.name}" 配置错误：${prepared.error}`);
+  return { ...provider, config: prepared.config };
 }
 
 export async function generateMedia(

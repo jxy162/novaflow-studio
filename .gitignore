@@ -1,4 +1,4 @@
-﻿node_modules
+node_modules
 .next
 dist
 .env
@@ -21,7 +21,10 @@ desktop/runtime/
 build/icon-[0-9]*.png
 
 .tmp-pg/
+.tmp-*
 .tmp-media/
 tmp-*.cjs
+tmp-*.py
+tmp-*.ts
 .tmp-it/
 .tmp-*/

@@ -14,6 +14,8 @@ export type GenerationRequest = {
   seed?: number;
   count?: number;
   extra?: Record<string, unknown>;
+  endpointOverride?: Record<string, unknown>;
+  requestBodyOverride?: Record<string, unknown> | string;
 };
 
 export type GenerationResult = {

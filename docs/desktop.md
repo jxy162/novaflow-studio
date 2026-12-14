@@ -1,4 +1,4 @@
-﻿# Windows 桌面版
+# Windows 桌面版
 
 桌面版复用 Web 版的 Next.js、Node Worker 与 PostgreSQL 数据模型，但以单机单用户方式运行。
 
@@ -55,7 +55,7 @@ pnpm desktop:dist
 输出：
 
 ```text
-release\NovaFlow-Studio-Setup-1.6.2.exe
+release\NovaFlow-Studio-Setup-1.6.3.exe
 ```
 
 ## 图标

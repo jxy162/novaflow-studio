@@ -1,4 +1,4 @@
-﻿import { config as loadEnv } from "dotenv";
+import { config as loadEnv } from "dotenv";
 loadEnv({ path: ".env.local", override: false });
 loadEnv({ path: ".env", override: false });
 
@@ -10,6 +10,7 @@ import { query, withTransaction } from "../lib/db";
 import { env } from "../lib/env";
 import { ensureStorage } from "../lib/media";
 import { CancelledError, executeRun } from "./engine";
+import { migrateProviderConfigs } from "../lib/providers/migrate";
 const workerId = `${hostname()}-${process.pid}-${randomUUID().slice(0, 8)}`;
 const heartbeatFile = join(tmpdir(), "novaflow-worker.heartbeat");
 let shuttingDown = false;
@@ -132,6 +133,9 @@ async function processLoop(index: number) {
 }
 
 async function main() {
+  await migrateProviderConfigs().catch((error) =>
+    console.error("[worker] provider config migration failed", error)
+  );
   await ensureStorage();
   await log("worker booting", { concurrency: env().WORKER_CONCURRENCY });
   await recoverStaleRuns();

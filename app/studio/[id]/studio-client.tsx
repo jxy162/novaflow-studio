@@ -44,6 +44,7 @@ import { toast } from "sonner";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
 import { NODE_DEFINITIONS, executionPlan } from "@/lib/workflow";
+import { NODE_DEFAULT_CONFIG } from "@/lib/node-defaults";
 import { modelSupportsImage, modelSupportsVideo, type ProviderPublic, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { NodePalette } from "@/components/studio/node-palette";
@@ -76,102 +77,7 @@ type WorkflowProp = {
   updatedAt: string;
 };
 
-const DEFAULT_CONFIG: Record<WorkflowNodeType, Record<string, unknown>> = {
-  prompt: { text: "" },
-  imageInput: { assetId: "", url: "" },
-  imageGen: {
-    providerId: "",
-    model: "",
-    prompt: "",
-    negativePrompt: "",
-    aspectRatio: "1:1",
-    resolution: "1024",
-    width: 1024,
-    height: 1024,
-    seed: "",
-    count: 1,
-    extra: {}
-  },
-  videoInput: { assetId: "", url: "" },
-  audioInput: { assetId: "", url: "", volume: 1, loop: true },
-  video: {
-    providerId: "",
-    model: "",
-    prompt: "",
-    negativePrompt: "",
-    duration: 5,
-    aspectRatio: "16:9",
-    resolution: "720p",
-    seed: "",
-    count: 1,
-    cameraPreset: "none",
-    cameraIntensity: 5,
-    cameraDescription: "",
-    extra: {}
-  },
-  edit: {
-    width: 1280,
-    height: 720,
-    fps: 24,
-    fit: "contain",
-    background: "#000000",
-    transition: "cut",
-    transitionDuration: 0.4,
-    audioMode: "concat",
-    audioVolume: 1,
-    musicVolume: 0.35,
-    normalizeAudio: true,
-    fadeIn: 0,
-    fadeOut: 0,
-    videoCodec: "libx264",
-    preset: "medium",
-    crf: 18,
-    pixelFormat: "yuv420p",
-    audioCodec: "aac",
-    audioBitrate: "192k",
-    sampleRate: 48000,
-    channels: 2,
-    faststart: true,
-    clips: []
-  },
-  camera: {
-    preset: "dolly-in",
-    duration: 5,
-    fps: 30,
-    intensity: 5,
-    easing: "easeInOut",
-    keyframes: []
-  },
-  stitch: {
-    width: 1280,
-    height: 720,
-    fps: 24,
-    fit: "contain",
-    background: "#000000",
-    transition: "cut",
-    transitionDuration: 0.4,
-    audioMode: "concat",
-    audioVolume: 1,
-    musicVolume: 0.35,
-    musicLoop: true,
-    normalizeAudio: true,
-    fadeIn: 0,
-    fadeOut: 0,
-    videoCodec: "libx264",
-    preset: "medium",
-    crf: 18,
-    pixelFormat: "yuv420p",
-    audioCodec: "aac",
-    audioBitrate: "192k",
-    sampleRate: 48000,
-    channels: 2,
-    faststart: true,
-    clips: []
-  },
-  extractFrame: { timestamp: 0 },
-  output: { filename: "final" }
-};
-
+const DEFAULT_CONFIG = NODE_DEFAULT_CONFIG;
 const NODE_WIDTH = 248;
 const NODE_HEIGHT = 150;
 
@@ -531,6 +437,19 @@ function StudioEditor({
     markChanged();
   }
 
+  function replaceNodeConfig(config: Record<string, unknown>) {
+    if (!canEdit || !selectedNodeId) return;
+    pushHistory();
+    setNodes((current) =>
+      current.map((node) =>
+        node.id === selectedNodeId
+          ? { ...node, data: { ...node.data, config: { ...config } } }
+          : node
+      )
+    );
+    markChanged();
+  }
+
   function deleteSelectedNode() {
     if (!canEdit || !selectedNodeId) return;
     pushHistory(true);
@@ -826,6 +745,7 @@ function StudioEditor({
                   assets={assets}
                   incomingVideoCount={incomingVideoCount}
                   onChange={updateNode}
+                  onReplaceConfig={replaceNodeConfig}
                   onDelete={deleteSelectedNode}
                   onAssetAdded={(asset) => setAssets((current) => [asset, ...current])}
                   onClose={() => setInspectorOpen(false)}
@@ -842,6 +762,7 @@ function StudioEditor({
             assets={assets}
             incomingVideoCount={incomingVideoCount}
             onChange={updateNode}
+            onReplaceConfig={replaceNodeConfig}
             onDelete={deleteSelectedNode}
             onAssetAdded={(asset) => setAssets((current) => [asset, ...current])}
           />

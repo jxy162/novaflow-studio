@@ -48,6 +48,11 @@ export type ProviderPublic = {
   kind: ProviderKind;
   baseUrl: string | null;
   config: Record<string, unknown>;
+  configError?: string;
+  configWarnings?: string[];
+  protocol?: string;
+  endpointErrors?: Partial<Record<"image" | "video", string>>;
+  resolvedEndpoints?: Record<string, unknown>;
   hasSecret: boolean;
   isDefault: boolean;
   notes: string;
@@ -63,7 +68,10 @@ export type ProviderModelMode =
   | "both"
   | "text-to-image"
   | "image-to-image"
-  | "image-both";
+  | "image-both"
+  | "text"
+  | "audio"
+  | "unknown";
 
 export type ProviderModel = {
   id: string;
@@ -79,11 +87,11 @@ export type ProviderModel = {
 };
 
 export function modelSupportsVideo(mode: ProviderModelMode | undefined) {
-  return !mode || mode === "both" || mode === "text-to-video" || mode === "image-to-video";
+  return mode === "both" || mode === "text-to-video" || mode === "image-to-video";
 }
 
 export function modelSupportsImage(mode: ProviderModelMode | undefined) {
-  return !mode || mode === "both" || mode === "image-both" || mode === "text-to-image" || mode === "image-to-image";
+  return mode === "image-both" || mode === "text-to-image" || mode === "image-to-image";
 }
 
 export function modelModeLabel(mode: ProviderModelMode | undefined) {
@@ -94,9 +102,12 @@ export function modelModeLabel(mode: ProviderModelMode | undefined) {
       both: "文生 / 图生视频",
       "text-to-image": "文生图片",
       "image-to-image": "图生图片",
-      "image-both": "文生 / 图生图片"
+      "image-both": "文生 / 图生图片",
+      text: "文本 / Agent",
+      audio: "音频",
+      unknown: "未识别能力"
     } as Record<string, string>
-  )[mode || ""] || "通用";
+  )[mode || ""] || "未识别能力";
 }
 
 export type AssetRecord = {

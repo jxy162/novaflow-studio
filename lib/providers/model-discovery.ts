@@ -1,8 +1,10 @@
-﻿import { decryptSecret } from "../crypto";
+import { decryptSecret } from "../crypto";
 import { query } from "../db";
 import { providerFetch, readProviderJson, getPath } from "./http";
 import { HttpError } from "../http";
 import type { ProviderKind, ProviderModel } from "../types";
+import { inferProviderModelMode } from "./capabilities";
+import { prepareProviderConfig } from "./config";
 
 type DiscoveryConfig = Record<string, unknown>;
 
@@ -53,7 +55,13 @@ function modelsUrl(kind: ProviderKind, baseUrl: string, config: DiscoveryConfig,
     url = `${(baseUrl || "https://api.dev.runwayml.com").replace(/\/$/, "")}/v1/models`;
   } else if (baseUrl) {
     const base = baseUrl.replace(/\/$/, "");
-    url = /\/v\d+$/i.test(base) ? `${base}/models` : `${base}/v1/models`;
+    try {
+      const parsed = new URL(base);
+      if (parsed.hostname.includes("maas.aliyuncs.com") && !parsed.pathname.includes("/compatible-mode/")) {
+        url = `${parsed.origin}/compatible-mode/v1/models`;
+      }
+    } catch {}
+    if (!url) url = /\/v\d+$/i.test(base) ? `${base}/models` : `${base}/v1/models`;
   } else {
     throw new HttpError(400, "自定义 HTTP 服务需要填写 Base URL 或模型列表地址");
   }
@@ -66,6 +74,7 @@ function modelsUrl(kind: ProviderKind, baseUrl: string, config: DiscoveryConfig,
 }
 
 export function parseModelList(raw: unknown, config: DiscoveryConfig = {}): ProviderModel[] {
+  const inputKind = String(config.providerKind || config.kind || "custom") as ProviderKind;
   const configuredPath = typeof config.modelsPath === "string" ? config.modelsPath : "";
   const candidates = [
     configuredPath ? getPath(raw, configuredPath) : undefined,
@@ -99,7 +108,11 @@ export function parseModelList(raw: unknown, config: DiscoveryConfig = {}): Prov
       const id = item.trim();
       if (!id || seen.has(id) || (regex && !regex.test(id))) continue;
       seen.add(id);
-      models.push({ id, name: id, mode: "both" });
+      models.push({
+        id,
+        name: id,
+        mode: inferProviderModelMode(id, id, "", inputKind, inputKind === "custom" ? "unknown" : "video")
+      });
       continue;
     }
     if (!item || typeof item !== "object" || Array.isArray(item)) continue;
@@ -124,14 +137,38 @@ export function parseModelList(raw: unknown, config: DiscoveryConfig = {}): Prov
     if (regex && !regex.test(haystack)) continue;
     seen.add(id);
     const typeText = JSON.stringify(record).toLowerCase();
+    const explicitMode =
+      typeof config.modelModeMap === "object" &&
+      config.modelModeMap &&
+      typeof (config.modelModeMap as Record<string, unknown>)[id] === "string"
+        ? String((config.modelModeMap as Record<string, unknown>)[id])
+        : "";
     const mode: ProviderModel["mode"] =
-      typeText.includes("image-to-video") && typeText.includes("text-to-video")
-        ? "both"
-        : typeText.includes("image-to-video")
-          ? "image-to-video"
-          : typeText.includes("text-to-video")
-            ? "text-to-video"
-            : "both";
+      explicitMode === "image-both" ||
+      explicitMode === "text-to-image" ||
+      explicitMode === "image-to-image" ||
+      explicitMode === "both" ||
+      explicitMode === "text-to-video" ||
+      explicitMode === "image-to-video" ||
+      explicitMode === "text" ||
+      explicitMode === "audio" ||
+      explicitMode === "unknown"
+        ? (explicitMode as ProviderModel["mode"])
+        : typeText.includes("image-to-video") && typeText.includes("text-to-video")
+          ? "both"
+          : typeText.includes("image-to-video")
+            ? "image-to-video"
+            : typeText.includes("text-to-video")
+              ? "text-to-video"
+              : typeText.includes("text-to-image") || typeText.includes("image-to-image")
+                ? "image-both"
+                : inferProviderModelMode(
+                    id,
+                    name,
+                    description,
+                    inputKind,
+                    inputKind === "custom" ? "unknown" : "video"
+                  );
     models.push({
       id,
       name: name || id,
@@ -166,7 +203,8 @@ export async function discoverProviderModels(input: {
   }
   const kind = stored?.kind || input.kind;
   const baseUrl = input.baseUrl !== undefined ? input.baseUrl : stored?.base_url;
-  const config = { ...(stored?.config || {}), ...(input.config || {}) };
+  const mergedConfig = { ...(stored?.config || {}), ...(input.config || {}) };
+  const config = prepareProviderConfig(kind, baseUrl || null, mergedConfig).config;
   const apiKey = input.apiKey?.trim() || (stored ? decryptSecret<{ apiKey?: string }>(stored.secret_ciphertext).apiKey || "" : "");
   if (!apiKey) throw new HttpError(400, "请先填写或保存 API Key");
   const url = modelsUrl(kind, baseUrl || "", config, apiKey);
@@ -179,7 +217,7 @@ export async function discoverProviderModels(input: {
     30_000
   );
   const raw = await readProviderJson(response);
-  const models = parseModelList(raw, config);
+  const models = parseModelList(raw, { ...config, providerKind: kind });
   if (!models.length) {
     throw new Error("服务商返回成功，但没有解析到模型。可在高级配置中设置 modelsPath 或模型列表地址。");
   }

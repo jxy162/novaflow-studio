@@ -38,7 +38,7 @@ import {
   type ProviderPreset
 } from "@/lib/provider-presets";
 import { cn, formatDate } from "@/lib/utils";
-import { prepareProviderConfig } from "@/lib/providers/config";
+import { endpointSummary, prepareProviderConfig, PROVIDER_PROTOCOLS } from "@/lib/providers/config";
 
 const KIND_META: Record<ProviderKind, { label: string; color: string }> = {
   fal: { label: "fal.ai", color: "#f4c95d" },
@@ -145,12 +145,44 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
   function deriveCustomUrls() {
     const base = form.baseUrl.trim().replace(/\/+$/, "");
     if (!base) return toast.error("请先填写 Base URL");
-    updateAdvancedConfig({
-      createUrl: base + "/v1/video/generations",
-      statusUrl: base + "/v1/video/generations/{{id}}",
-      resultUrl: base + "/v1/video/generations/{{id}}/result"
+    let current: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(form.configText || "{}");
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) current = parsed;
+    } catch {}
+    const prepared = prepareProviderConfig("custom", base, {
+      ...current,
+      protocol: current.protocol || "auto",
+      apiBaseUrl: base
     });
-    toast.success("已根据 Base URL 生成默认端点，请按服务商文档核对路径");
+    if (prepared.error) return toast.error(prepared.error);
+    setForm((value) => ({
+      ...value,
+      modelsUrl: String(prepared.config.modelsUrl || value.modelsUrl || ""),
+      configText: JSON.stringify(prepared.config, null, 2)
+    }));
+    const summary = endpointSummary(prepared.config, form.defaultModel);
+    const imageUrl = (summary.image as { createUrl?: string } | undefined)?.createUrl || "";
+    const videoUrl = (summary.video as { createUrl?: string } | undefined)?.createUrl || "";
+    toast.success(
+      `已识别协议：${prepared.protocol || "generic-http"}${imageUrl ? "，图片端点已补齐" : ""}${videoUrl ? "，视频端点已补齐" : ""}`
+    );
+  }
+
+  function endpointConfig(kind: "image" | "video") {
+    const value = parsedConfig[kind];
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  }
+
+  function updateEndpoint(kind: "image" | "video", patch: Record<string, unknown>) {
+    updateAdvancedConfig({ [kind]: { ...endpointConfig(kind), ...patch } });
+  }
+
+  function updateAuth(patch: Record<string, unknown>) {
+    const auth = parsedConfig.auth && typeof parsedConfig.auth === "object" && !Array.isArray(parsedConfig.auth)
+      ? (parsedConfig.auth as Record<string, unknown>)
+      : {};
+    updateAdvancedConfig({ auth: { ...auth, ...patch } });
   }
 
   const defaultProvider = providers.find((provider) => provider.isDefault) || providers[0] || null;
@@ -489,10 +521,18 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                   </div>
 
                   {provider.notes ? <p className="mt-4 line-clamp-2 text-[11px] leading-5 text-[var(--muted)]">{provider.notes}</p> : null}
+                  {provider.configError ? <div className="mt-3 rounded-lg border border-red-400/20 bg-red-400/[0.05] px-3 py-2 text-[10px] leading-4 text-red-200">{provider.configError}</div> : null}
+                  {provider.endpointErrors?.image || provider.endpointErrors?.video ? (
+                    <div className="mt-2 rounded-lg border border-amber-400/15 bg-amber-400/[0.04] px-3 py-2 text-[9px] leading-4 text-amber-100/80">
+                      {provider.endpointErrors?.image ? <div>图片端点：{provider.endpointErrors.image}</div> : null}
+                      {provider.endpointErrors?.video ? <div>视频端点：{provider.endpointErrors.video}</div> : null}
+                    </div>
+                  ) : null}
 
                   <div className="mt-4 space-y-2 rounded-xl border border-white/[0.06] bg-black/15 p-3 text-[10px]">
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">默认模型</span><span className="truncate font-mono text-[var(--muted-strong)]" title={defaultModel || "未设置"}>{defaultModel || "未设置"}</span></div>
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">Base URL</span><span className="truncate font-mono text-[var(--muted-strong)]" title={provider.baseUrl || "官方默认"}>{provider.baseUrl || "官方默认"}</span></div>
+                    <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">协议</span><span className="truncate font-mono text-[var(--muted-strong)]" title={String(provider.protocol || provider.config.protocol || provider.kind)}>{String(provider.protocol || provider.config.protocol || provider.kind)}</span></div>
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">模型列表</span><span className="truncate font-mono text-[var(--muted-strong)]" title={modelsUrl || "服务商默认 /models"}>{modelsUrl || "服务商默认 /models"}</span></div>
                     <div className="flex justify-between gap-4"><span className="text-[var(--subtle)]">密钥</span><span className="inline-flex items-center gap-1 text-[var(--success)]"><LockKeyhole className="size-2.5" /> {provider.hasSecret ? "已加密" : "未设置"}</span></div>
                   </div>
@@ -588,27 +628,77 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                 <div className="mt-5 rounded-2xl border border-[#ff8a65]/20 bg-[#ff8a65]/[0.025] p-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
-                      <div className="text-xs font-semibold text-[#ffb38f]">自定义 HTTP 协议</div>
-                      <p className="mt-1 text-[10px] leading-4 text-[var(--subtle)]">这些字段会写入高级 JSON。创建任务 URL 必填；状态 URL 为空时按同步返回 URL 处理。</p>
+                      <div className="text-xs font-semibold text-[#ffb38f]">通用模型协议</div>
+                      <p className="mt-1 max-w-2xl text-[10px] leading-4 text-[var(--subtle)]">
+                        图片与视频分别配置。留空时由系统按协议、Base URL 和模型 ID 自动补齐；手动填写的值优先。所有字段也可在下方高级 JSON 中编辑。
+                      </p>
                     </div>
-                    <Button variant="secondary" size="sm" onClick={deriveCustomUrls}>从 Base URL 自动生成</Button>
+                    <Button variant="secondary" size="sm" onClick={deriveCustomUrls}>系统自动补齐</Button>
                   </div>
+
                   <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                    <Field label="创建任务 URL" className="sm:col-span-2"><Input value={String(parsedConfig.createUrl || "")} onChange={(event) => updateAdvancedConfig({ createUrl: event.target.value })} placeholder="https://api.your-provider.com/v1/video/generations" className="font-mono text-[10px]" /></Field>
-                    <Field label="状态查询 URL" className="sm:col-span-2" hint="支持 {{id}}"><Input value={String(parsedConfig.statusUrl || "")} onChange={(event) => updateAdvancedConfig({ statusUrl: event.target.value })} placeholder="https://api.your-provider.com/v1/video/generations/{{id}}" className="font-mono text-[10px]" /></Field>
-                    <Field label="结果 URL" className="sm:col-span-2" hint="可选"><Input value={String(parsedConfig.resultUrl || "")} onChange={(event) => updateAdvancedConfig({ resultUrl: event.target.value })} placeholder="https://api.your-provider.com/v1/video/generations/{{id}}/result" className="font-mono text-[10px]" /></Field>
-                    <Field label="创建方法"><Select value={String(parsedConfig.createMethod || "POST")} onChange={(event) => updateAdvancedConfig({ createMethod: event.target.value })}><option value="POST">POST</option><option value="GET">GET</option></Select></Field>
-                    <Field label="状态方法"><Select value={String(parsedConfig.statusMethod || "GET")} onChange={(event) => updateAdvancedConfig({ statusMethod: event.target.value })}><option value="GET">GET</option><option value="POST">POST</option></Select></Field>
-                    <Field label="任务 ID 路径"><Input value={String(parsedConfig.idPath || "id")} onChange={(event) => updateAdvancedConfig({ idPath: event.target.value })} placeholder="data.task_id" className="font-mono text-[10px]" /></Field>
-                    <Field label="状态字段路径"><Input value={String(parsedConfig.statusPath || "status")} onChange={(event) => updateAdvancedConfig({ statusPath: event.target.value })} placeholder="data.status" className="font-mono text-[10px]" /></Field>
-                    <Field label="结果 URL 路径"><Input value={String(parsedConfig.resultUrlPath || "")} onChange={(event) => updateAdvancedConfig({ resultUrlPath: event.target.value })} placeholder="data.output.video_url" className="font-mono text-[10px]" /></Field>
+                    <Field label="协议" hint="auto 会按域名识别">
+                      <Select value={String(parsedConfig.protocol || "auto")} onChange={(event) => updateAdvancedConfig({ protocol: event.target.value })}>
+                        {PROVIDER_PROTOCOLS.map((value) => <option key={value} value={value}>{value}</option>)}
+                      </Select>
+                    </Field>
+                    <Field label="API Base URL" hint="用于模型列表与自动推导">
+                      <Input value={String(parsedConfig.apiBaseUrl || form.baseUrl || "")} onChange={(event) => updateAdvancedConfig({ apiBaseUrl: event.target.value })} placeholder="https://provider.example.com/v1" className="font-mono text-[10px]" />
+                    </Field>
+                  </div>
+
+                  {(["image", "video"] as const).map((mediaKind) => {
+                    const endpoint = endpointConfig(mediaKind);
+                    const title = mediaKind === "image" ? "图片生成" : "视频生成";
+                    return (
+                      <div key={mediaKind} className="mt-4 rounded-xl border border-white/[0.07] bg-black/15 p-3">
+                        <div className="mb-3 flex items-center justify-between gap-2">
+                          <div className="text-[10px] font-semibold text-[var(--muted-strong)]">{title}端点</div>
+                          <label className="flex items-center gap-1.5 text-[9px] text-[var(--subtle)]">
+                            <input type="checkbox" checked={endpoint.enabled !== false} onChange={(event) => updateEndpoint(mediaKind, { enabled: event.target.checked })} className="accent-[var(--accent)]" />
+                            启用
+                          </label>
+                        </div>
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <Field label="创建任务 URL" className="sm:col-span-2">
+                            <Input value={String(endpoint.createUrl || "")} onChange={(event) => updateEndpoint(mediaKind, { createUrl: event.target.value })} placeholder={mediaKind === "image" ? "https://.../images/generations" : "https://.../videos/generations"} className="font-mono text-[10px]" />
+                          </Field>
+                          <Field label="状态查询 URL" className="sm:col-span-2" hint="支持 {{id}}，留空表示同步返回">
+                            <Input value={String(endpoint.statusUrl || "")} onChange={(event) => updateEndpoint(mediaKind, { statusUrl: event.target.value })} placeholder="https://.../tasks/{{id}}" className="font-mono text-[10px]" />
+                          </Field>
+                          <Field label="任务 ID 路径"><Input value={String(endpoint.idPath || "")} onChange={(event) => updateEndpoint(mediaKind, { idPath: event.target.value })} placeholder="output.task_id / data.id" className="font-mono text-[10px]" /></Field>
+                          <Field label="状态字段路径"><Input value={String(endpoint.statusPath || "")} onChange={(event) => updateEndpoint(mediaKind, { statusPath: event.target.value })} placeholder="output.task_status / data.status" className="font-mono text-[10px]" /></Field>
+                          <Field label="结果 URL 路径" className="sm:col-span-2" hint="逗号分隔，按顺序尝试">
+                            <Input
+                              value={Array.isArray(endpoint.resultUrlPaths) ? endpoint.resultUrlPaths.join(", ") : Array.isArray(parsedConfig[`${mediaKind}ResultUrlPaths`]) ? (parsedConfig[`${mediaKind}ResultUrlPaths`] as unknown[]).join(", ") : ""}
+                              onChange={(event) => updateEndpoint(mediaKind, { resultUrlPaths: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })}
+                              placeholder={mediaKind === "image" ? "data.0.url, output.results.0.url" : "output.video_url, data.video_url"}
+                              className="font-mono text-[10px]"
+                            />
+                          </Field>
+                          <Field label="创建方法"><Select value={String(endpoint.createMethod || "POST")} onChange={(event) => updateEndpoint(mediaKind, { createMethod: event.target.value })}><option value="POST">POST</option><option value="GET">GET</option></Select></Field>
+                          <Field label="状态方法"><Select value={String(endpoint.statusMethod || "GET")} onChange={(event) => updateEndpoint(mediaKind, { statusMethod: event.target.value })}><option value="GET">GET</option><option value="POST">POST</option></Select></Field>
+                          <Field label="成功状态" hint="逗号分隔"><Input value={Array.isArray(endpoint.successValues) ? endpoint.successValues.join(", ") : "succeeded, SUCCEEDED"} onChange={(event) => updateEndpoint(mediaKind, { successValues: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} className="font-mono text-[10px]" /></Field>
+                          <Field label="失败状态" hint="逗号分隔"><Input value={Array.isArray(endpoint.failureValues) ? endpoint.failureValues.join(", ") : "failed, FAILED, cancelled"} onChange={(event) => updateEndpoint(mediaKind, { failureValues: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} className="font-mono text-[10px]" /></Field>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <Field label="认证方式">
+                      <Select value={String((parsedConfig.auth as Record<string, unknown> | undefined)?.type || parsedConfig.authType || "bearer")} onChange={(event) => updateAuth({ type: event.target.value })}>
+                        <option value="bearer">Bearer</option>
+                        <option value="header">自定义 Header</option>
+                        <option value="query">Query 参数</option>
+                        <option value="none">不认证</option>
+                      </Select>
+                    </Field>
+                    <Field label="认证 Header"><Input value={String((parsedConfig.auth as Record<string, unknown> | undefined)?.header || parsedConfig.authHeader || "Authorization")} onChange={(event) => updateAuth({ header: event.target.value })} placeholder="Authorization" className="font-mono text-[10px]" /></Field>
+                    <Field label="认证前缀"><Input value={String((parsedConfig.auth as Record<string, unknown> | undefined)?.prefix ?? parsedConfig.authPrefix ?? "Bearer ")} onChange={(event) => updateAuth({ prefix: event.target.value })} placeholder="Bearer " className="font-mono text-[10px]" /></Field>
+                    <Field label="Query 参数名"><Input value={String((parsedConfig.auth as Record<string, unknown> | undefined)?.queryParam || parsedConfig.authQueryParam || "api_key")} onChange={(event) => updateAuth({ queryParam: event.target.value })} className="font-mono text-[10px]" /></Field>
                     <Field label="轮询间隔（秒）"><Input type="number" min={1} max={60} value={Number(parsedConfig.pollIntervalSeconds) || 3} onChange={(event) => updateAdvancedConfig({ pollIntervalSeconds: Number(event.target.value) })} /></Field>
                     <Field label="超时（秒）"><Input type="number" min={30} max={7200} value={Number(parsedConfig.timeoutSeconds) || 1800} onChange={(event) => updateAdvancedConfig({ timeoutSeconds: Number(event.target.value) })} /></Field>
-                    <Field label="认证方式"><Select value={String(parsedConfig.authType || "bearer")} onChange={(event) => updateAdvancedConfig({ authType: event.target.value })}><option value="bearer">Bearer</option><option value="header">自定义 Header</option><option value="none">不认证</option></Select></Field>
-                    <Field label="认证 Header"><Input value={String(parsedConfig.authHeader || "X-API-Key")} onChange={(event) => updateAdvancedConfig({ authHeader: event.target.value })} placeholder="X-API-Key" className="font-mono text-[10px]" /></Field>
-                    <Field label="认证前缀"><Input value={String(parsedConfig.authPrefix || "")} onChange={(event) => updateAdvancedConfig({ authPrefix: event.target.value })} placeholder="留空或 Bearer " className="font-mono text-[10px]" /></Field>
-                    <Field label="成功状态" hint="逗号分隔"><Input value={Array.isArray(parsedConfig.successValues) ? parsedConfig.successValues.join(", ") : "succeeded, completed"} onChange={(event) => updateAdvancedConfig({ successValues: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} className="font-mono text-[10px]" /></Field>
-                    <Field label="失败状态" hint="逗号分隔"><Input value={Array.isArray(parsedConfig.failureValues) ? parsedConfig.failureValues.join(", ") : "failed, error, cancelled"} onChange={(event) => updateAdvancedConfig({ failureValues: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} className="font-mono text-[10px]" /></Field>
                   </div>
                 </div>
               ) : null}
@@ -618,7 +708,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                   <div><div className="text-xs font-medium text-[var(--muted-strong)]">模型目录</div><div className="mt-0.5 text-[10px] text-[var(--muted)]">可从服务商实时拉取，再选择导入档案</div></div>
                   <div className="flex gap-2">
                     <Button variant="secondary" size="sm" onClick={() => void fetchRemoteModels()} disabled={discovering}>{discovering ? <LoaderCircle className="size-3 animate-spin" /> : <Webhook className="size-3" />}拉取模型列表</Button>
-                    <Button variant="subtle" size="sm" onClick={() => setForm({ ...form, models: [...form.models, { id: "", name: "", mode: "both", defaultDuration: 5, aspectRatio: "16:9", resolution: "720p" }] })}><Plus className="size-3" /> 手动添加</Button>
+                    <Button variant="subtle" size="sm" onClick={() => setForm({ ...form, models: [...form.models, { id: "", name: "", mode: "unknown", defaultDuration: 5, aspectRatio: "16:9", resolution: "720p" }] })}><Plus className="size-3" /> 手动添加</Button>
                   </div>
                 </div>
                 {discovered.length ? (
@@ -654,7 +744,7 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                       </div>
                       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
                         <Input value={model.name} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, name: event.target.value } : item) })} placeholder="显示名称" />
-                        <Select value={model.mode || "both"} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, mode: event.target.value as ProviderModel["mode"] } : item) })}><option value="both">文生 / 图生视频</option><option value="text-to-video">文生视频</option><option value="image-to-video">图生视频</option><option value="text-to-image">文生图片</option><option value="image-to-image">图生图片</option><option value="image-both">文生 / 图生图片</option></Select>
+                        <Select value={model.mode || "unknown"} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, mode: event.target.value as ProviderModel["mode"] } : item) })}><option value="unknown">未识别 / 手动指定</option><option value="both">文生 / 图生视频</option><option value="text-to-video">文生视频</option><option value="image-to-video">图生视频</option><option value="text-to-image">文生图片</option><option value="image-to-image">图生图片</option><option value="image-both">文生 / 图生图片</option><option value="text">文本 / Agent</option><option value="audio">音频</option></Select>
                         <Input type="number" min={1} max={60} value={model.defaultDuration || 5} onChange={(event) => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, defaultDuration: Number(event.target.value) } : item) })} placeholder="秒" />
                         <button onClick={() => setForm({ ...form, models: form.models.map((item, i) => i === index ? { ...item, recommended: !item.recommended } : item) })} className={cn("rounded-xl border px-2 text-[10px] transition", model.recommended ? "border-[var(--accent)]/25 bg-[var(--accent)]/[0.05] text-[var(--accent)]" : "border-white/[0.08] text-[var(--subtle)]")}><Star className={cn("mr-1 inline size-3", model.recommended && "fill-current")} />推荐</button>
                       </div>
