@@ -57,7 +57,7 @@ pnpm desktop:run
 pnpm desktop:dist
 ```
 
-安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.6.4` 的 Windows 安装包约 196 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
+安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.6.5` 的 Windows 安装包约 196 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
 
 > 自动更新：Windows 安装版会从 GitHub Releases 检查更新，支持后台下载、应用内进度显示、退出时自动安装，以及「关于与更新」页面手动检查。
 > 升级说明：`v1.5.7` 安装器会自动关闭旧实例，并使用 Windows 长路径前缀清理早期版本遗留的 `.pnpm` 目录，已实测 `1.4.2 → 1.5.7` 覆盖升级通过。只有在安装目录处于异常损坏状态、自动清理仍失败时，才需要先手动运行旧版 `Uninstall NovaFlow Studio.exe /S`。
@@ -127,6 +127,8 @@ docker compose up -d --force-recreate web worker
 - **档案管理**：支持复制、排序和独立备注，便于区分生产、测试与不同服务商。
 
 节点中的“模型 ID”由服务商决定，例如 fal 的 `fal-ai/...`、Replicate 的 `owner/name`。不同服务的字段差异可在高级 JSON 中用 `fieldMap` 和 `params` 覆盖。
+
+本地参考图默认由 Worker 在发送前转成模型可读取的格式。阿里云 DashScope / Token Plan 的 `wan` 系列会自动内联为 base64 data URL，桌面版不需要公网地址；其他服务商可在模型配置的「媒体输入」中手动选择 `base64`、`public-url`、`dashscope-upload` 或 `passthrough`，并配置 `publicBaseUrl`、`maxInlineMb` 与上传策略地址。详见 [模型接入文档](docs/providers.md#本地媒体输入参考图--首帧)。
 
 详细协议见 [模型接入文档](docs/providers.md)。
 

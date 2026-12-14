@@ -2,6 +2,7 @@ import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaU
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 import { resolveGenerationEndpoint, type ResolvedEndpoint } from "./config";
+import { resolveMediaInput } from "./media-upload";
 
 type PlaceholderMap = Record<string, unknown>;
 
@@ -344,12 +345,22 @@ export async function generateCustom(
       }
     : resolved;
 
+  const media = await resolveMediaInput({
+    url: request.imageUrl,
+    localPath: request.imageLocalPath,
+    protocol: endpoint.protocol,
+    model: request.model,
+    config,
+    apiKey,
+    signal
+  });
+  const resolvedRequest = media ? { ...request, imageUrl: media.url } : request;
   const values: PlaceholderMap = {
     apiKey,
-    model: request.model,
-    prompt: request.prompt,
-    negativePrompt: request.negativePrompt ?? "",
-    imageUrl: request.imageUrl ?? "",
+    model: resolvedRequest.model,
+    prompt: resolvedRequest.prompt,
+    negativePrompt: resolvedRequest.negativePrompt ?? "",
+    imageUrl: resolvedRequest.imageUrl ?? "",
     duration: request.duration ?? "",
     aspectRatio: request.aspectRatio ?? "",
     resolution: request.resolution ?? "",
@@ -361,10 +372,13 @@ export async function generateCustom(
     ...request.extra
   };
 
-  const headers = buildHeaders(endpoint, apiKey, values, "create");
+  const headers = {
+    ...buildHeaders(endpoint, apiKey, values, "create"),
+    ...(media?.headers || {})
+  };
   const createTarget = appendQueryAuth(String(renderValue(endpoint.createUrl, values)), endpoint, apiKey);
   const createMethod = String(endpoint.createMethod || "POST").toUpperCase();
-  const body = ["GET", "HEAD"].includes(createMethod) ? undefined : buildProviderBody(endpoint, request, values);
+  const body = ["GET", "HEAD"].includes(createMethod) ? undefined : buildProviderBody(endpoint, resolvedRequest, values);
   await onProgress?.(`Calling ${endpoint.protocol} ${kind} endpoint`);
   const createResponse = await providerFetch(createTarget, {
     method: createMethod,

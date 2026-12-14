@@ -335,6 +335,12 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         prefix: "Bearer ",
         queryParam: "api_key"
       },
+      mediaInput: {
+        mode: "auto",
+        maxInlineMb: 20,
+        publicBaseUrl: "",
+        uploadPolicyUrl: ""
+      },
       image: {
         enabled: true,
         requestMode: "auto",

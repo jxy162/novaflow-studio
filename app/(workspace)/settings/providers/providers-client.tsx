@@ -131,6 +131,25 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
     }
   }, [form.configText]);
 
+  const mediaInputValue = useMemo<Record<string, unknown>>(() => {
+    const value = parsedConfig.mediaInput;
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  }, [parsedConfig]);
+
+  function updateMediaInput(patch: Record<string, unknown>) {
+    setForm((current) => {
+      let base: Record<string, unknown> = {};
+      try {
+        const value = JSON.parse(current.configText || "{}");
+        if (value && typeof value === "object" && !Array.isArray(value)) base = value;
+      } catch {}
+      const media = base.mediaInput && typeof base.mediaInput === "object" && !Array.isArray(base.mediaInput)
+        ? (base.mediaInput as Record<string, unknown>)
+        : {};
+      return { ...current, configText: JSON.stringify({ ...base, mediaInput: { ...media, ...patch } }, null, 2) };
+    });
+  }
+
   function updateAdvancedConfig(patch: Record<string, unknown>) {
     setForm((current) => {
       let base: Record<string, unknown> = {};
@@ -753,6 +772,60 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                   {!form.models.length ? <div className="rounded-xl border border-dashed border-white/[0.08] px-4 py-8 text-center text-[10px] text-[var(--subtle)]">暂无模型，可从节点中手动输入模型 ID，或添加模型档案。</div> : null}
                 </div>
               </div>
+
+              {form.kind === "custom" ? (
+                <div className="mt-5 rounded-xl border border-white/[0.065] bg-white/[0.018] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-[11px] font-medium text-[var(--muted-strong)]">媒体输入</div>
+                      <div className="mt-1 text-[9px] leading-4 text-[var(--subtle)]">本地参考图在发送给模型前如何处理。阿里云 / Token Plan 的 wan 系列自动使用 base64。</div>
+                    </div>
+                    <Select
+                      value={String(mediaInputValue.mode || "auto")}
+                      onChange={(event) => updateMediaInput({ mode: event.target.value })}
+                      className="w-44"
+                    >
+                      <option value="auto">自动选择</option>
+                      <option value="base64">内联 base64</option>
+                      <option value="public-url">公网 URL</option>
+                      <option value="dashscope-upload">DashScope 临时上传</option>
+                      <option value="passthrough">原样透传</option>
+                    </Select>
+                  </div>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <Field label="公网媒体根地址" hint="publicBaseUrl，可选">
+                      <Input
+                        value={String(mediaInputValue.publicBaseUrl || "")}
+                        onChange={(event) => updateMediaInput({ publicBaseUrl: event.target.value })}
+                        placeholder="https://media.example.com"
+                        className="font-mono text-[10px]"
+                      />
+                    </Field>
+                    <Field label="最大内联大小 (MB)" hint="默认 20">
+                      <Input
+                        type="number"
+                        min={1}
+                        max={512}
+                        value={String(mediaInputValue.maxInlineMb || 20)}
+                        onChange={(event) => updateMediaInput({ maxInlineMb: Number(event.target.value) })}
+                        className="font-mono text-[10px]"
+                      />
+                    </Field>
+                  </div>
+                  {String(mediaInputValue.mode || "auto") === "dashscope-upload" ? (
+                    <div className="mt-3">
+                      <Field label="上传策略地址" hint="留空则按服务商自动推断；Token Plan 请使用 base64 或公网 URL">
+                        <Input
+                        value={String(mediaInputValue.uploadPolicyUrl || "")}
+                        onChange={(event) => updateMediaInput({ uploadPolicyUrl: event.target.value })}
+                        placeholder="https://dashscope.aliyuncs.com/api/v1/uploads"
+                        className="font-mono text-[10px]"
+                        />
+                      </Field>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               <div className="mt-5"><Field label="高级配置（JSON）" hint="fieldMap / 轮询 / 自定义 API"><Textarea value={form.configText} onChange={(event) => setForm({ ...form, configText: event.target.value })} className="min-h-40 font-mono text-[10px] leading-5" spellCheck={false} /></Field></div>
               <label className="mt-4 flex cursor-pointer items-center gap-2 text-[11px] text-[var(--muted)]"><input type="checkbox" checked={form.isDefault} onChange={(event) => setForm({ ...form, isDefault: event.target.checked })} className="size-3.5 accent-[var(--accent)]" />保存后设为默认模型配置</label>

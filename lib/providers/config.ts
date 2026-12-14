@@ -43,6 +43,21 @@ export type ResolvedEndpoint = {
 
 type EndpointPatch = Partial<Omit<ResolvedEndpoint, "kind" | "protocol" | "model">>;
 
+function normalizeMediaInput(config: Record<string, unknown>, protocol: ProviderProtocol) {
+  const current = object(config.mediaInput);
+  const legacy = object(config.mediaUpload);
+  const merged = { ...legacy, ...current };
+  if (!text(merged.mode)) merged.mode = "auto";
+  if (!text(merged.strategy)) merged.strategy = "auto";
+  if (merged.maxInlineMb === undefined) merged.maxInlineMb = 20;
+  if (merged.publicBaseUrl === undefined) merged.publicBaseUrl = "";
+  if (merged.uploadPolicyUrl === undefined) merged.uploadPolicyUrl = "";
+  if (protocol === "aliyun-dashscope" && merged.autoBase64 === undefined) {
+    merged.autoBase64 = true;
+  }
+  config.mediaInput = merged;
+}
+
 function normalizeModelEntries(config: Record<string, unknown>) {
   if (!Array.isArray(config.models)) return;
   config.models = config.models.map((item) => {
@@ -467,6 +482,7 @@ export function prepareProviderConfig(
   const protocol = inferProviderProtocol(base, config);
   config.protocol = protocol;
   config.apiBaseUrl = text(config.apiBaseUrl) || base;
+  normalizeMediaInput(config, protocol);
   const warnings: string[] = [];
 
   for (const key of ["createUrl", "statusUrl", "resultUrl"]) {

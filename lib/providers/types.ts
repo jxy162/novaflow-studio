@@ -6,6 +6,7 @@ export type GenerationRequest = {
   prompt: string;
   negativePrompt?: string;
   imageUrl?: string;
+  imageLocalPath?: string;
   duration?: number;
   aspectRatio?: string;
   resolution?: string;

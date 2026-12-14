@@ -273,3 +273,32 @@ fal 和 Replicate 的图片结果会从常见输出字段中自动识别。Runwa
 - 自托管内网模型可设置 `ALLOW_PRIVATE_EGRESS=true`。
 - 单次下载受 `MAX_DOWNLOAD_MB` 限制。
 - Provider 返回内容必须可被识别为视频，否则任务失败。
+
+## 本地媒体输入（参考图 / 首帧）
+
+生成节点中的本地资产默认使用工作台的受保护 URL。该 URL 只在本机或自托管域名下有效，云端模型无法访问 `127.0.0.1`。自定义 Provider 可在高级配置里设置 `mediaInput`，决定 Worker 发送给模型前如何处理本地素材：
+
+```json
+{
+  "mediaInput": {
+    "mode": "auto",
+    "maxInlineMb": 20,
+    "publicBaseUrl": "",
+    "uploadPolicyUrl": ""
+  }
+}
+```
+
+| mode | 行为 |
+| --- | --- |
+| `auto` | `aliyun-dashscope` 协议自动把本地文件转成 `data:<mime>;base64,...`；其他协议若配置了 `publicBaseUrl` 则自动改写为公网 URL，否则给出明确错误。 |
+| `base64` | 强制内联为 base64 data URL。适用于支持 data URL 的模型，例如 Token Plan 的 `wan3.0-video`。 |
+| `public-url` | 把本地 URL 的 origin 替换成 `publicBaseUrl`，文件本身仍由 NovaFlow 提供。 |
+| `dashscope-upload` | 通过 DashScope 临时存储上传，得到 `oss://` URL，并自动添加 `X-DashScope-OssResourceResolve: enable`。需配置支持该接口的服务商与 `uploadPolicyUrl`。 |
+| `passthrough` | 原样发送，不处理。仅用于模型确实能访问本地 URL 的场景。 |
+
+`maxInlineMb` 默认 20 MB。大图或长视频建议改用 `dashscope-upload` 或 `public-url`。
+
+Token Plan 的 `token-plan.*` 网关目前没有暴露 `getPolicy` 接口，因此默认 `auto` 不会调用临时上传，而是对 `wan3.0-video` 使用 base64。实测 base64 data URL 可以直接完成图生视频，不需要公网地址。
+
+所有字段都可以在「模型服务 → 编辑配置 → 媒体输入」中手动设置，也可以直接编辑高级 JSON。
