@@ -1,4 +1,4 @@
-﻿const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, dialog, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
@@ -261,10 +261,15 @@ async function createWindow() {
     return { action: "deny" };
   });
   await mainWindow.loadURL(loadingPage());
-  mainWindow.once("ready-to-show", () => mainWindow.show());
+  mainWindow.once("ready-to-show", () => {
+    mainWindow.show();
+    mainWindow.focus();
+  });
   try {
     const appUrl = await startServices();
     await mainWindow.loadURL(appUrl);
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
   } catch (error) {
     log("startup failed", String(error?.stack || error));
     await dialog.showMessageBox(mainWindow, {
@@ -291,6 +296,7 @@ async function shutdown() {
 app.on("second-instance", () => {
   if (mainWindow) {
     if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
     mainWindow.focus();
   }
 });

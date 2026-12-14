@@ -55,7 +55,7 @@ pnpm desktop:dist
 输出：
 
 ```text
-release\NovaFlow-Studio-Setup-1.6.3.exe
+release\NovaFlow-Studio-Setup-1.6.4.exe
 ```
 
 ## 图标
