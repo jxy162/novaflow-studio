@@ -3,8 +3,9 @@ import { z } from "zod";
 import { encryptSecret } from "@/lib/crypto";
 import { query, withTransaction } from "@/lib/db";
 import { requireAdminUser } from "@/lib/api-auth";
-import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
+import { apiUser, assertMutationOrigin, HttpError, jsonError } from "@/lib/http";
 import { PROVIDER_KINDS } from "@/lib/types";
+import { prepareProviderConfig } from "@/lib/providers/config";
 
 export const runtime = "nodejs";
 
@@ -54,6 +55,8 @@ export async function POST(request: Request) {
         isDefault: z.boolean().default(false)
       })
       .parse(await request.json());
+    const prepared = prepareProviderConfig(body.kind, body.baseUrl || null, body.config);
+    if (prepared.error) throw new HttpError(400, prepared.error);
     const provider = await withTransaction(async (client) => {
       const count = await client.query<{ count: number; next_sort: number }>(
         "SELECT count(*)::int AS count, COALESCE(max(sort_index), -1) + 1 AS next_sort FROM providers"
@@ -68,7 +71,7 @@ export async function POST(request: Request) {
           body.name,
           body.kind,
           body.baseUrl || null,
-          JSON.stringify(body.config),
+          JSON.stringify(prepared.config),
           encryptSecret({ apiKey: body.apiKey }),
           body.notes,
           body.category,

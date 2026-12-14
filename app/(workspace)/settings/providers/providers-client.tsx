@@ -38,6 +38,7 @@ import {
   type ProviderPreset
 } from "@/lib/provider-presets";
 import { cn, formatDate } from "@/lib/utils";
+import { prepareProviderConfig } from "@/lib/providers/config";
 
 const KIND_META: Record<ProviderKind, { label: string; color: string }> = {
   fal: { label: "fal.ai", color: "#f4c95d" },
@@ -120,6 +121,37 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
   const [selectedDiscovered, setSelectedDiscovered] = useState<Set<string>>(new Set());
   const [discoverSearch, setDiscoverSearch] = useState("");
   const [discoverSource, setDiscoverSource] = useState("");
+
+  const parsedConfig = useMemo<Record<string, unknown>>(() => {
+    try {
+      const value = JSON.parse(form.configText || "{}");
+      return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    } catch {
+      return {};
+    }
+  }, [form.configText]);
+
+  function updateAdvancedConfig(patch: Record<string, unknown>) {
+    setForm((current) => {
+      let base: Record<string, unknown> = {};
+      try {
+        const value = JSON.parse(current.configText || "{}");
+        if (value && typeof value === "object" && !Array.isArray(value)) base = value;
+      } catch {}
+      return { ...current, configText: JSON.stringify({ ...base, ...patch }, null, 2) };
+    });
+  }
+
+  function deriveCustomUrls() {
+    const base = form.baseUrl.trim().replace(/\/+$/, "");
+    if (!base) return toast.error("请先填写 Base URL");
+    updateAdvancedConfig({
+      createUrl: base + "/v1/video/generations",
+      statusUrl: base + "/v1/video/generations/{{id}}",
+      resultUrl: base + "/v1/video/generations/{{id}}/result"
+    });
+    toast.success("已根据 Base URL 生成默认端点，请按服务商文档核对路径");
+  }
 
   const defaultProvider = providers.find((provider) => provider.isDefault) || providers[0] || null;
   const totalModels = providers.reduce((sum, provider) => sum + getProviderModels(provider.config).length, 0);
@@ -276,6 +308,9 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
     } catch {
       return toast.error("高级配置必须是合法 JSON 对象");
     }
+    const prepared = prepareProviderConfig(form.kind, form.baseUrl, advanced);
+    if (prepared.error) return toast.error(prepared.error);
+    advanced = prepared.config;
     const config = {
       ...advanced,
       presetId: form.presetId || undefined,
@@ -548,6 +583,35 @@ export function ProvidersClient({ initialProviders }: { initialProviders: Provid
                 <Field label="备注" className="sm:col-span-2"><Input value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} placeholder="账号、套餐、用途或额度说明" /></Field>
                 <Field label="模型列表 API" hint="留空使用服务商默认" className="sm:col-span-2"><Input value={form.modelsUrl} onChange={(event) => setForm({ ...form, modelsUrl: event.target.value })} placeholder="https://api.example.com/v1/models" className="font-mono text-[10px]" /></Field>
               </div>
+
+              {form.kind === "custom" ? (
+                <div className="mt-5 rounded-2xl border border-[#ff8a65]/20 bg-[#ff8a65]/[0.025] p-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-[#ffb38f]">自定义 HTTP 协议</div>
+                      <p className="mt-1 text-[10px] leading-4 text-[var(--subtle)]">这些字段会写入高级 JSON。创建任务 URL 必填；状态 URL 为空时按同步返回 URL 处理。</p>
+                    </div>
+                    <Button variant="secondary" size="sm" onClick={deriveCustomUrls}>从 Base URL 自动生成</Button>
+                  </div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <Field label="创建任务 URL" className="sm:col-span-2"><Input value={String(parsedConfig.createUrl || "")} onChange={(event) => updateAdvancedConfig({ createUrl: event.target.value })} placeholder="https://api.your-provider.com/v1/video/generations" className="font-mono text-[10px]" /></Field>
+                    <Field label="状态查询 URL" className="sm:col-span-2" hint="支持 {{id}}"><Input value={String(parsedConfig.statusUrl || "")} onChange={(event) => updateAdvancedConfig({ statusUrl: event.target.value })} placeholder="https://api.your-provider.com/v1/video/generations/{{id}}" className="font-mono text-[10px]" /></Field>
+                    <Field label="结果 URL" className="sm:col-span-2" hint="可选"><Input value={String(parsedConfig.resultUrl || "")} onChange={(event) => updateAdvancedConfig({ resultUrl: event.target.value })} placeholder="https://api.your-provider.com/v1/video/generations/{{id}}/result" className="font-mono text-[10px]" /></Field>
+                    <Field label="创建方法"><Select value={String(parsedConfig.createMethod || "POST")} onChange={(event) => updateAdvancedConfig({ createMethod: event.target.value })}><option value="POST">POST</option><option value="GET">GET</option></Select></Field>
+                    <Field label="状态方法"><Select value={String(parsedConfig.statusMethod || "GET")} onChange={(event) => updateAdvancedConfig({ statusMethod: event.target.value })}><option value="GET">GET</option><option value="POST">POST</option></Select></Field>
+                    <Field label="任务 ID 路径"><Input value={String(parsedConfig.idPath || "id")} onChange={(event) => updateAdvancedConfig({ idPath: event.target.value })} placeholder="data.task_id" className="font-mono text-[10px]" /></Field>
+                    <Field label="状态字段路径"><Input value={String(parsedConfig.statusPath || "status")} onChange={(event) => updateAdvancedConfig({ statusPath: event.target.value })} placeholder="data.status" className="font-mono text-[10px]" /></Field>
+                    <Field label="结果 URL 路径"><Input value={String(parsedConfig.resultUrlPath || "")} onChange={(event) => updateAdvancedConfig({ resultUrlPath: event.target.value })} placeholder="data.output.video_url" className="font-mono text-[10px]" /></Field>
+                    <Field label="轮询间隔（秒）"><Input type="number" min={1} max={60} value={Number(parsedConfig.pollIntervalSeconds) || 3} onChange={(event) => updateAdvancedConfig({ pollIntervalSeconds: Number(event.target.value) })} /></Field>
+                    <Field label="超时（秒）"><Input type="number" min={30} max={7200} value={Number(parsedConfig.timeoutSeconds) || 1800} onChange={(event) => updateAdvancedConfig({ timeoutSeconds: Number(event.target.value) })} /></Field>
+                    <Field label="认证方式"><Select value={String(parsedConfig.authType || "bearer")} onChange={(event) => updateAdvancedConfig({ authType: event.target.value })}><option value="bearer">Bearer</option><option value="header">自定义 Header</option><option value="none">不认证</option></Select></Field>
+                    <Field label="认证 Header"><Input value={String(parsedConfig.authHeader || "X-API-Key")} onChange={(event) => updateAdvancedConfig({ authHeader: event.target.value })} placeholder="X-API-Key" className="font-mono text-[10px]" /></Field>
+                    <Field label="认证前缀"><Input value={String(parsedConfig.authPrefix || "")} onChange={(event) => updateAdvancedConfig({ authPrefix: event.target.value })} placeholder="留空或 Bearer " className="font-mono text-[10px]" /></Field>
+                    <Field label="成功状态" hint="逗号分隔"><Input value={Array.isArray(parsedConfig.successValues) ? parsedConfig.successValues.join(", ") : "succeeded, completed"} onChange={(event) => updateAdvancedConfig({ successValues: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} className="font-mono text-[10px]" /></Field>
+                    <Field label="失败状态" hint="逗号分隔"><Input value={Array.isArray(parsedConfig.failureValues) ? parsedConfig.failureValues.join(", ") : "failed, error, cancelled"} onChange={(event) => updateAdvancedConfig({ failureValues: event.target.value.split(",").map((item) => item.trim()).filter(Boolean) })} className="font-mono text-[10px]" /></Field>
+                  </div>
+                </div>
+              ) : null}
 
               <div className="mt-5">
                 <div className="mb-2 flex items-center justify-between gap-3">

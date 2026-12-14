@@ -3,8 +3,9 @@ import { z } from "zod";
 import { encryptSecret } from "@/lib/crypto";
 import { query, withTransaction } from "@/lib/db";
 import { requireAdminUser } from "@/lib/api-auth";
-import { assertMutationOrigin, jsonError } from "@/lib/http";
+import { assertMutationOrigin, HttpError, jsonError } from "@/lib/http";
 import { PROVIDER_KINDS } from "@/lib/types";
+import { prepareProviderConfig } from "@/lib/providers/config";
 
 export const runtime = "nodejs";
 
@@ -44,11 +45,25 @@ export async function PATCH(request: Request, context: Context) {
         isDefault: z.boolean().optional()
       })
       .parse(await request.json());
-    const existing = await query<{ secret_ciphertext: string }>(
-      "SELECT secret_ciphertext FROM providers WHERE id = $1",
+    const existing = await query<{
+      secret_ciphertext: string;
+      kind: "fal" | "replicate" | "runway" | "custom";
+      base_url: string | null;
+      config: Record<string, unknown>;
+    }>(
+      "SELECT secret_ciphertext, kind, base_url, config FROM providers WHERE id = $1",
       [id]
     );
     if (!existing.rowCount) return NextResponse.json({ error: "模型服务不存在" }, { status: 404 });
+    const current = existing.rows[0];
+    const mergedKind = body.kind ?? current.kind;
+    const mergedBaseUrl = body.baseUrl !== undefined ? body.baseUrl || null : current.base_url;
+    let preparedConfig = { ...(current.config || {}), ...(body.config || {}) };
+    if (body.kind || body.config || body.baseUrl !== undefined) {
+      const prepared = prepareProviderConfig(mergedKind, mergedBaseUrl, preparedConfig);
+      if (prepared.error) throw new HttpError(400, prepared.error);
+      preparedConfig = prepared.config;
+    }
     const provider = await withTransaction(async (client) => {
       if (body.isDefault) await client.query("UPDATE providers SET is_default = false WHERE id <> $1", [id]);
       const result = await client.query(
@@ -70,8 +85,8 @@ export async function PATCH(request: Request, context: Context) {
           body.kind ?? null,
           body.baseUrl !== undefined,
           body.baseUrl || null,
-          body.config ? JSON.stringify(body.config) : null,
-          body.apiKey ? encryptSecret({ apiKey: body.apiKey }) : existing.rows[0].secret_ciphertext,
+          body.config || body.kind || body.baseUrl !== undefined ? JSON.stringify(preparedConfig) : null,
+          body.apiKey ? encryptSecret({ apiKey: body.apiKey }) : current.secret_ciphertext,
           body.notes ?? null,
           body.category ?? null,
           body.isDefault ?? null

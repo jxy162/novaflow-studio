@@ -324,7 +324,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     color: "#ff8a65",
     models: [],
     config: {
-      createUrl: "https://api.example.com/v1/video/generations",
+      createUrl: "",
       createMethod: "POST",
       authType: "header",
       authHeader: "X-API-Key",
@@ -338,7 +338,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
         aspect_ratio: "{{aspectRatio}}"
       },
       idPath: "data.task_id",
-      statusUrl: "https://api.example.com/v1/video/generations/{{id}}",
+      statusUrl: "",
       statusMethod: "GET",
       statusPath: "data.status",
       successValues: ["succeeded", "completed"],
