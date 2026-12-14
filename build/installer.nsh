@@ -1,4 +1,13 @@
 ﻿!macro customInit
+  ; Keep a marker outside the install directory. The desktop app waits for it to
+  ; disappear before spawning Next.js, so launching from a shortcut while the
+  ; NSIS installer is still extracting cannot produce a half-installed runtime.
+  CreateDirectory "$LOCALAPPDATA\novaflow-studio-updater"
+  FileOpen $0 "$LOCALAPPDATA\novaflow-studio-updater\installing.lock" w
+  IfErrors +2
+  FileWrite $0 "installing"
+  FileClose $0
+
   DetailPrint "Closing running NovaFlow Studio instances..."
   nsExec::ExecToLog 'taskkill /F /T /IM "NovaFlow Studio.exe"'
   Sleep 1200
@@ -15,4 +24,8 @@
   DetailPrint "Closing running NovaFlow Studio instances..."
   nsExec::ExecToLog 'taskkill /F /T /IM "NovaFlow Studio.exe"'
   Sleep 1200
+!macroend
+
+!macro customInstall
+  Delete "$LOCALAPPDATA\novaflow-studio-updater\installing.lock"
 !macroend

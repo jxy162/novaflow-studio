@@ -40,6 +40,9 @@ export function setupAutoUpdater(options: SetupOptions) {
   };
 
   autoUpdater.autoDownload = true;
+  // Full installer downloads are more reliable than NSIS differential patches:
+  // a partial patch can leave the large embedded Next.js runtime half-written.
+  autoUpdater.disableDifferentialDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowPrerelease = false;
   autoUpdater.allowDowngrade = false;

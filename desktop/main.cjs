@@ -153,7 +153,30 @@ async function waitForHealth(url, timeoutMs = 90000) {
   throw new Error("本地 Web 服务启动超时");
 }
 
+function updateInstallerLockPath() {
+  const root = process.env.LOCALAPPDATA || path.dirname(app.getPath("userData"));
+  return path.join(root, "novaflow-studio-updater", "installing.lock");
+}
+
+async function waitForUpdateInstaller() {
+  if (!app.isPackaged) return;
+  const lock = updateInstallerLockPath();
+  if (!fs.existsSync(lock)) return;
+  log("update installer is still running; waiting", lock);
+  const started = Date.now();
+  while (fs.existsSync(lock)) {
+    if (Date.now() - started > 10 * 60_000) {
+      log("stale update installer lock removed", lock);
+      await fsp.rm(lock, { force: true }).catch(() => undefined);
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  log("update installer finished");
+}
+
 async function startServices() {
+  await waitForUpdateInstaller();
   const config = await ensureConfig();
   const dataRoot = path.join(app.getPath("userData"), "media");
   await fsp.mkdir(dataRoot, { recursive: true });

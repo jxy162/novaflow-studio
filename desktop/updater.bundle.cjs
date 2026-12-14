@@ -16060,6 +16060,7 @@ function setupAutoUpdater(options) {
     if (win && !win.isDestroyed()) win.webContents.send("updater:status", state);
   };
   import_electron_updater.autoUpdater.autoDownload = true;
+  import_electron_updater.autoUpdater.disableDifferentialDownload = true;
   import_electron_updater.autoUpdater.autoInstallOnAppQuit = true;
   import_electron_updater.autoUpdater.allowPrerelease = false;
   import_electron_updater.autoUpdater.allowDowngrade = false;
