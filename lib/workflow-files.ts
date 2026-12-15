@@ -1,5 +1,5 @@
 import { mkdir, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { resolve } from "node:path";
 import { getStorageSettings } from "./storage";
 import type { WorkflowGraph } from "./types";
 
@@ -22,7 +22,7 @@ function safeName(value: string) {
 export async function writeWorkflowSnapshot(snapshot: WorkflowSnapshot) {
   const settings = await getStorageSettings();
   await mkdir(settings.workflowDir, { recursive: true });
-  const file = join(settings.workflowDir, `${safeName(snapshot.name)}-${snapshot.id}.json`);
+  const file = resolve(settings.workflowDir, `${safeName(snapshot.name)}-${snapshot.id}.json`);
   const temp = `${file}.tmp`;
   const payload = {
     format: "novaflow-workflow",
