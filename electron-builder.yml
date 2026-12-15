@@ -39,6 +39,20 @@ nsis:
   shortcutName: NovaFlow Studio
   uninstallDisplayName: NovaFlow Studio
   deleteAppDataOnUninstall: false
+mac:
+  target:
+    - dmg
+  icon: build/icon-1024.png
+  category: public.app-category.video
+  identity: "-"
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  notarize: false
+  minimumSystemVersion: "13.0"
+  artifactName: NovaFlow-Studio-${version}-${arch}.${ext}
+dmg:
+  writeUpdateInfo: false
+  sign: false
 publish:
   provider: github
   owner: jxy162

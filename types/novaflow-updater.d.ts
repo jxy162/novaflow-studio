@@ -1,7 +1,7 @@
 export {};
 
 export type NovaFlowUpdateState = {
-  status: "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error" | "dev";
+  status: "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "error" | "dev" | "unsupported";
   currentVersion?: string;
   version?: string;
   releaseDate?: string;

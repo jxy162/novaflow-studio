@@ -16043,6 +16043,8 @@ __export(updater_exports, {
 module.exports = __toCommonJS(updater_exports);
 var import_electron = require("electron");
 var import_electron_updater = __toESM(require_main2());
+var AUTOMATIC_UPDATES_SUPPORTED = process.platform === "win32";
+var UNSUPPORTED_MESSAGE = process.platform === "darwin" ? "macOS \u7248\u672C\u6682\u4E0D\u652F\u6301\u5E94\u7528\u5185\u81EA\u52A8\u66F4\u65B0\uFF0C\u8BF7\u4ECE GitHub Releases \u4E0B\u8F7D\u6700\u65B0 DMG\u3002" : "\u5F53\u524D\u5E73\u53F0\u6682\u4E0D\u652F\u6301\u5E94\u7528\u5185\u81EA\u52A8\u66F4\u65B0\uFF0C\u8BF7\u4ECE GitHub Releases \u4E0B\u8F7D\u6700\u65B0\u7248\u672C\u3002";
 var state = { status: "idle" };
 var configured = false;
 function notesText(notes) {
@@ -16059,51 +16061,60 @@ function setupAutoUpdater(options) {
     const win = getWindow();
     if (win && !win.isDestroyed()) win.webContents.send("updater:status", state);
   };
-  import_electron_updater.autoUpdater.autoDownload = true;
-  import_electron_updater.autoUpdater.disableDifferentialDownload = true;
-  import_electron_updater.autoUpdater.autoInstallOnAppQuit = true;
-  import_electron_updater.autoUpdater.allowPrerelease = false;
-  import_electron_updater.autoUpdater.allowDowngrade = false;
-  import_electron_updater.autoUpdater.logger = {
-    info: (message) => log("updater info", String(message)),
-    warn: (message) => log("updater warn", String(message)),
-    error: (message) => log("updater error", String(message)),
-    debug: (message) => log("updater debug", String(message))
-  };
-  import_electron_updater.autoUpdater.on("checking-for-update", () => emit({ status: "checking" }));
-  import_electron_updater.autoUpdater.on(
-    "update-available",
-    (info) => emit({
-      status: "available",
-      version: info.version,
-      releaseDate: info.releaseDate,
-      releaseNotes: notesText(info.releaseNotes)
-    })
-  );
-  import_electron_updater.autoUpdater.on(
-    "update-not-available",
-    (info) => emit({ status: "not-available", version: info.version, releaseDate: info.releaseDate })
-  );
-  import_electron_updater.autoUpdater.on(
-    "download-progress",
-    (progress) => emit({
-      status: "downloading",
-      percent: progress.percent,
-      transferred: progress.transferred,
-      total: progress.total,
-      bytesPerSecond: progress.bytesPerSecond
-    })
-  );
-  import_electron_updater.autoUpdater.on(
-    "update-downloaded",
-    (info) => emit({
-      status: "downloaded",
-      version: info.version,
-      releaseDate: info.releaseDate,
-      releaseNotes: notesText(info.releaseNotes)
-    })
-  );
-  import_electron_updater.autoUpdater.on("error", (error) => emit({ status: "error", message: error.message }));
+  const emitUnsupported = () => emit({ status: "unsupported", message: UNSUPPORTED_MESSAGE });
+  if (AUTOMATIC_UPDATES_SUPPORTED) {
+    import_electron_updater.autoUpdater.autoDownload = true;
+    import_electron_updater.autoUpdater.disableDifferentialDownload = true;
+    import_electron_updater.autoUpdater.autoInstallOnAppQuit = true;
+    import_electron_updater.autoUpdater.allowPrerelease = false;
+    import_electron_updater.autoUpdater.allowDowngrade = false;
+    import_electron_updater.autoUpdater.logger = {
+      info: (message) => log("updater info", String(message)),
+      warn: (message) => log("updater warn", String(message)),
+      error: (message) => log("updater error", String(message)),
+      debug: (message) => log("updater debug", String(message))
+    };
+    import_electron_updater.autoUpdater.on("checking-for-update", () => emit({ status: "checking" }));
+    import_electron_updater.autoUpdater.on(
+      "update-available",
+      (info) => emit({
+        status: "available",
+        version: info.version,
+        releaseDate: info.releaseDate,
+        releaseNotes: notesText(info.releaseNotes)
+      })
+    );
+    import_electron_updater.autoUpdater.on(
+      "update-not-available",
+      (info) => emit({ status: "not-available", version: info.version, releaseDate: info.releaseDate })
+    );
+    import_electron_updater.autoUpdater.on(
+      "download-progress",
+      (progress) => emit({
+        status: "downloading",
+        percent: progress.percent,
+        transferred: progress.transferred,
+        total: progress.total,
+        bytesPerSecond: progress.bytesPerSecond
+      })
+    );
+    import_electron_updater.autoUpdater.on(
+      "update-downloaded",
+      (info) => emit({
+        status: "downloaded",
+        version: info.version,
+        releaseDate: info.releaseDate,
+        releaseNotes: notesText(info.releaseNotes)
+      })
+    );
+    import_electron_updater.autoUpdater.on("error", (error) => emit({ status: "error", message: error.message }));
+  } else if (import_electron.app.isPackaged) {
+    state = {
+      status: "unsupported",
+      currentVersion: import_electron.app.getVersion(),
+      message: UNSUPPORTED_MESSAGE
+    };
+  }
   import_electron.ipcMain.handle("updater:version", () => ({
     version: import_electron.app.getVersion(),
     packaged: import_electron.app.isPackaged,
@@ -16113,6 +16124,10 @@ function setupAutoUpdater(options) {
   import_electron.ipcMain.handle("updater:check", async () => {
     if (!import_electron.app.isPackaged) {
       emit({ status: "dev" });
+      return state;
+    }
+    if (!AUTOMATIC_UPDATES_SUPPORTED) {
+      emitUnsupported();
       return state;
     }
     try {
@@ -16128,6 +16143,10 @@ function setupAutoUpdater(options) {
       emit({ status: "dev" });
       return state;
     }
+    if (!AUTOMATIC_UPDATES_SUPPORTED) {
+      emitUnsupported();
+      return state;
+    }
     try {
       await import_electron_updater.autoUpdater.downloadUpdate();
     } catch (error) {
@@ -16136,11 +16155,11 @@ function setupAutoUpdater(options) {
     return state;
   });
   import_electron.ipcMain.handle("updater:install", () => {
-    if (!import_electron.app.isPackaged) return false;
+    if (!import_electron.app.isPackaged || !AUTOMATIC_UPDATES_SUPPORTED) return false;
     setImmediate(() => import_electron_updater.autoUpdater.quitAndInstall(false, true));
     return true;
   });
-  if (import_electron.app.isPackaged) {
+  if (AUTOMATIC_UPDATES_SUPPORTED && import_electron.app.isPackaged) {
     setTimeout(() => {
       void import_electron_updater.autoUpdater.checkForUpdates().catch((error) => {
         emit({ status: "error", message: error instanceof Error ? error.message : String(error) });

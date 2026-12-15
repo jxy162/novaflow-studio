@@ -1,4 +1,4 @@
-# Windows 桌面版
+# 桌面版（Windows + macOS）
 
 桌面版复用 Web 版的 Next.js、Node Worker 与 PostgreSQL 数据模型，但以单机单用户方式运行。
 
@@ -43,9 +43,31 @@ Windows 默认位置：
   logs\desktop.log
 ```
 
+macOS 默认位置：
+
+```text
+~/Library/Application Support/NovaFlow Studio/
+  desktop-config.json
+  postgres-data/
+  media/
+  logs/desktop.log
+```
+
 卸载程序不会自动删除用户数据，重新安装后仍可继续使用原来的工作流和模型配置。
 
+## 平台与安装包
+
+| 平台 | 架构 | 安装包 |
+| --- | --- | --- |
+| Windows | x64 | `NovaFlow-Studio-Setup-<version>.exe`（NSIS） |
+| macOS | x64（Intel） | `NovaFlow-Studio-<version>-x64.dmg` |
+| macOS | arm64（Apple Silicon） | `NovaFlow-Studio-<version>-arm64.dmg` |
+
+桌面运行时按平台打包对应的原生依赖：嵌入式 PostgreSQL、ffmpeg / ffprobe、sharp 与 macOS libvips，并把 Next.js 追踪出的 `.next/node_modules` 全部物化为真实文件（不保留符号链接）。打包产物中不会包含任何 `.env` / `.env.*` 文件。
+
 ## 构建
+
+Windows：
 
 ```powershell
 pnpm install
@@ -55,20 +77,55 @@ pnpm desktop:dist
 输出：
 
 ```text
-release\NovaFlow-Studio-Setup-1.6.4.exe
+release\NovaFlow-Studio-Setup-<version>.exe
+```
+
+macOS（需在对应架构的 macOS 机器或 GitHub Actions 上执行）：
+
+```bash
+pnpm install
+pnpm desktop:dist:mac
+```
+
+输出：
+
+```text
+release/NovaFlow-Studio-<version>-<arch>.dmg
+```
+
+也可以在 GitHub Actions 中手动触发 `.github/workflows/build-macos.yml`，一次构建 `x64` 与 `arm64` 两个 DMG，并在校验签名、架构与运行时冒烟测试后上传到指定 GitHub Release。该工作流只上传 DMG，不会生成或上传 `latest-mac.yml`，也不会改动 Windows 资产。
+
+本地（Windows）可用运行时冒烟测试检查打包后的运行时：
+
+```powershell
+pnpm desktop:prepare
+node scripts/smoke-desktop-runtime.mjs
 ```
 
 ## 图标
 
-品牌图标只有一个母版 `public/brand-mark.svg`，并自动生成 `public/favicon.svg`、`build/icon.svg`、多尺寸 `build/icon.ico` 与安装包图标。安装包、可执行文件、桌面快捷方式、开始菜单、任务栏、窗口、启动画面和页面左上角 Logo 均使用同一图形，可通过以下命令重建：
+品牌图标只有一个母版 `public/brand-mark.svg`，并自动生成 `public/favicon.svg`、`build/icon.svg`、多尺寸 `build/icon.ico`、`build/icon.png` 与 macOS 使用的 `build/icon-1024.png`。安装包、可执行文件、桌面快捷方式、开始菜单、任务栏、窗口、启动画面和页面左上角 Logo 均使用同一图形，可通过以下命令重建：
 
 ```powershell
 pnpm desktop:icons
 ```
 
+`build/icon-1024.png` 属于构建产物（已被 `.gitignore` 忽略），`pnpm desktop:prepare` 会自动生成。
+
+## macOS 签名与首次打开
+
+macOS 构建当前只使用 ad-hoc 签名（`identity: "-"`），不包含 Apple Developer ID 证书，也未经过 Apple 公证。
+
+因此首次打开时 Gatekeeper 可能提示“无法验证开发者”：
+
+- 在“应用程序”中右键 `NovaFlow Studio.app`，选择“打开”，再确认打开；
+- 或前往“系统设置 → 隐私与安全性”，在安全性提示中点击“仍要打开”。
+
+如需分发给其他用户而不出现该提示，需要配置 Developer ID 证书并对 DMG 做 Apple 公证。
+
 ## 自动更新
 
-Windows 安装版通过 GitHub Releases 自动更新：
+Windows 安装版继续通过 GitHub Releases 自动更新：
 
 1. 应用启动后 12 秒自动检查 `jxy162/novaflow-studio` 的最新 Release；
 2. 发现新版本后自动下载更新包；
@@ -86,7 +143,12 @@ latest.yml
 
 缺少 `latest.yml` 或 blockmap 时，应用内自动更新无法工作。
 
+macOS 版本暂不支持应用内自动更新，也不会生成 `latest-mac.yml`：
 
+- 「关于与更新」页面会显示提示，并隐藏检查更新按钮；
+- 需要从 GitHub Releases 手动下载最新的 `NovaFlow-Studio-<version>-<arch>.dmg` 进行覆盖安装。
+
+## 故障排查（Windows）
 
 ### 安装或升级时提示 Failed to uninstall old application files
 
@@ -98,7 +160,7 @@ latest.yml
 & "$env:LOCALAPPDATA\Programs\NovaFlow Studio\Uninstall NovaFlow Studio.exe" /S
 ```
 
-然后重新运行 `NovaFlow-Studio-Setup-1.5.7.exe`。安装器会自动关闭正在运行的实例。
+然后重新运行 `NovaFlow-Studio-Setup-<version>.exe`。安装器会自动关闭正在运行的实例。
 
 ### 启动后一直停留在加载页
 
@@ -106,6 +168,26 @@ latest.yml
 
 ```text
 %APPDATA%\NovaFlow Studio\logs\desktop.log
+```
+
+常见原因是端口被占用或 PostgreSQL 数据目录损坏。先退出应用，确认 `NovaFlow Studio`、`postgres` 进程已结束，再重新启动。
+
+## 故障排查（macOS）
+
+### 首次打开提示无法验证开发者
+
+见上文「macOS 签名与首次打开」。如果应用是从网络下载的 DMG 复制而来，确认来源可信后可移除隔离属性：
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/NovaFlow Studio.app"
+```
+
+### 启动后一直停留在加载页
+
+查看日志：
+
+```text
+~/Library/Application Support/NovaFlow Studio/logs/desktop.log
 ```
 
 常见原因是端口被占用或 PostgreSQL 数据目录损坏。先退出应用，确认 `NovaFlow Studio`、`postgres` 进程已结束，再重新启动。

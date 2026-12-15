@@ -28,6 +28,7 @@ let quitting = false;
 let logStream = null;
 let logFilePath = null;
 const childProcesses = new Set();
+const executableSuffix = process.platform === "win32" ? ".exe" : "";
 
 function runtimeRoot() {
   return app.isPackaged
@@ -88,7 +89,7 @@ function nodeEnv(extra) {
   return {
     ...process.env,
     ELECTRON_RUN_AS_NODE: "1",
-    PATH: `${bin};${process.env.PATH || ""}`,
+    PATH: [bin, process.env.PATH].filter(Boolean).join(path.delimiter),
     NODE_PATH: [path.join(runtimeRoot(), "server", "node_modules"), path.join(runtimeRoot(), "node_modules")].join(path.delimiter),
     ...extra
   };
@@ -159,7 +160,7 @@ function updateInstallerLockPath() {
 }
 
 async function waitForUpdateInstaller() {
-  if (!app.isPackaged) return;
+  if (process.platform !== "win32" || !app.isPackaged) return;
   const lock = updateInstallerLockPath();
   if (!fs.existsSync(lock)) return;
   log("update installer is still running; waiting", lock);
@@ -206,8 +207,8 @@ async function startServices() {
     MAX_DOWNLOAD_MB: "500",
     MAX_UPLOAD_MB: "64",
     ALLOW_PRIVATE_EGRESS: "false",
-    FFMPEG_PATH: path.join(runtime, "bin", "ffmpeg.exe"),
-    FFPROBE_PATH: path.join(runtime, "bin", "ffprobe.exe"),
+    FFMPEG_PATH: path.join(runtime, "bin", `ffmpeg${executableSuffix}`),
+    FFPROBE_PATH: path.join(runtime, "bin", `ffprobe${executableSuffix}`),
     NEXT_TELEMETRY_DISABLED: "1"
   };
 
@@ -253,9 +254,10 @@ function loadingPage() {
 }
 
 function appIconPath() {
+  const iconName = process.platform === "darwin" ? "icon.png" : "icon.ico";
   return app.isPackaged
-    ? path.join(process.resourcesPath, "icon.ico")
-    : path.join(__dirname, "..", "build", "icon.ico");
+    ? path.join(process.resourcesPath, iconName)
+    : path.join(__dirname, "..", "build", iconName);
 }
 
 async function createWindow() {

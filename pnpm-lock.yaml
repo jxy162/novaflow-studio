@@ -81,9 +81,6 @@ importers:
         specifier: ^4.2.1
         version: 4.6.7
     devDependencies:
-      '@embedded-postgres/windows-x64':
-        specifier: 18.7.0-beta.19
-        version: 18.7.0-beta.19
       '@tailwindcss/postcss':
         specifier: ^4.1.17
         version: 4.3.5
@@ -135,6 +132,22 @@ importers:
       vitest:
         specifier: ^4.0.15
         version: 4.1.12(@types/node@24.19.5)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.27.7)(jiti@2.7.0)(tsx@4.23.15))
+    optionalDependencies:
+      '@embedded-postgres/darwin-arm64':
+        specifier: 18.7.0-beta.19
+        version: 18.7.0-beta.19
+      '@embedded-postgres/darwin-x64':
+        specifier: 18.7.0-beta.19
+        version: 18.7.0-beta.19
+      '@embedded-postgres/windows-x64':
+        specifier: 18.7.0-beta.19
+        version: 18.7.0-beta.19
+      '@ffprobe-installer/darwin-arm64':
+        specifier: 5.0.1
+        version: 5.0.1
+      '@ffprobe-installer/darwin-x64':
+        specifier: 5.1.0
+        version: 5.1.0
 
 packages:
 
@@ -199,6 +212,18 @@ packages:
     resolution: {integrity: sha512-dfZeox66AvdPtb2lD8OsIIQh12Tp0GNCRUDfBHIKGpbmopZto2/A8nSpYYLoedPIHpqkeblZ/k8OV0Gy7PYuyQ==}
     engines: {node: '>=14.14'}
     hasBin: true
+
+  '@embedded-postgres/darwin-arm64@18.7.0-beta.19':
+    resolution: {integrity: sha512-cUehAUPzwxweDYLrzYDvAQSV7Ie9+19RbT7m+jhOCQoykjjWFInPu0FB+58k/nlyQ8xIkjEzFg/OTMQg4wgRdw==}
+    engines: {node: '>=16'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@embedded-postgres/darwin-x64@18.7.0-beta.19':
+    resolution: {integrity: sha512-Je4cD+On7Pn78jsMMmtYifYr1GAx+VakJgrEuhjeePwWCFRm+p97UIIlQajBV+fbG2gLhLzp2YurJ8625LgB0w==}
+    engines: {node: '>=16'}
+    cpu: [x64]
+    os: [darwin]
 
   '@embedded-postgres/windows-x64@18.7.0-beta.19':
     resolution: {integrity: sha512-kDpdkqevQukNc6SLj4X0C97RaDFz2OM5JhxDiDXoAv5R9+AdYZjdNED56aZPuE0z46cCTchna++RBnQph5i7gQ==}
@@ -520,6 +545,16 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@ffprobe-installer/darwin-arm64@5.0.1':
+    resolution: {integrity: sha512-vwNCNjokH8hfkbl6m95zICHwkSzhEvDC3GVBcUp5HX8+4wsX10SP3B+bGur7XUzTIZ4cQpgJmEIAx6TUwRepMg==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@ffprobe-installer/darwin-x64@5.1.0':
+    resolution: {integrity: sha512-J+YGscZMpQclFg31O4cfVRGmDpkVsQ2fZujoUdMAAYcP0NtqpC49Hs3SWJpBdsGB4VeqOt5TTm1vSZQzs1NkhA==}
+    cpu: [x64]
+    os: [darwin]
 
   '@floating-ui/core@1.8.0':
     resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
@@ -3610,7 +3645,14 @@ snapshots:
       - supports-color
     optional: true
 
-  '@embedded-postgres/windows-x64@18.7.0-beta.19': {}
+  '@embedded-postgres/darwin-arm64@18.7.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/darwin-x64@18.7.0-beta.19':
+    optional: true
+
+  '@embedded-postgres/windows-x64@18.7.0-beta.19':
+    optional: true
 
   '@emnapi/runtime@1.11.3':
     dependencies:
@@ -3771,6 +3813,12 @@ snapshots:
     optional: true
 
   '@esbuild/win32-x64@0.28.2':
+    optional: true
+
+  '@ffprobe-installer/darwin-arm64@5.0.1':
+    optional: true
+
+  '@ffprobe-installer/darwin-x64@5.1.0':
     optional: true
 
   '@floating-ui/core@1.8.0':

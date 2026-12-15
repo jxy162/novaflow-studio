@@ -13,7 +13,8 @@ const pngFiles = [
   { size: 180, path: "public/apple-touch-icon.png" },
   { size: 192, path: "public/icon-192.png" },
   { size: 512, path: "public/icon-512.png" },
-  { size: 512, path: "build/icon.png" }
+  { size: 512, path: "build/icon.png" },
+  { size: 1024, path: "build/icon-1024.png" }
 ];
 
 mkdirSync(resolve(root, "build"), { recursive: true });

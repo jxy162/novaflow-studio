@@ -6,6 +6,7 @@ const path = require("node:path");
 const { promisify } = require("node:util");
 
 const execFileAsync = promisify(execFile);
+const exe = process.platform === "win32" ? ".exe" : "";
 let postgresProcess = null;
 let postgresDataDir = null;
 let PgClient = null;
@@ -80,8 +81,8 @@ async function waitForDatabase(adminUrl, log, Client, timeoutMs = 60000) {
 async function startDatabase({ runtimeRoot, userData, config, log }) {
   const pgRoot = path.join(runtimeRoot, "postgres");
   const bin = path.join(pgRoot, "bin");
-  const initdb = path.join(bin, "initdb.exe");
-  const postgres = path.join(bin, "postgres.exe");
+  const initdb = path.join(bin, `initdb${exe}`);
+  const postgres = path.join(bin, `postgres${exe}`);
   const databaseDir = path.join(userData, "postgres-data");
   const Client = getPgClient();
   postgresDataDir = databaseDir;
@@ -143,7 +144,7 @@ async function startDatabase({ runtimeRoot, userData, config, log }) {
 
 async function stopDatabase(log) {
   if (!postgresProcess || !postgresDataDir) return;
-  const pgCtl = path.join(path.dirname(postgresProcess.spawnfile), "pg_ctl.exe");
+  const pgCtl = path.join(path.dirname(postgresProcess.spawnfile), `pg_ctl${exe}`);
   try {
     await execFileAsync(pgCtl, ["-D", postgresDataDir, "stop", "-m", "fast", "-w"], {
       windowsHide: true,

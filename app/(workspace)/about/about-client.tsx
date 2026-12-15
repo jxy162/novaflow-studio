@@ -15,6 +15,7 @@ function bytes(value: number | undefined) {
 export function AboutClient({ desktopMode, packageVersion }: { desktopMode: boolean; packageVersion: string }) {
   const [version, setVersion] = useState(packageVersion);
   const [packaged, setPackaged] = useState(false);
+  const [platform, setPlatform] = useState("");
   const [state, setState] = useState<NovaFlowUpdateState>({ status: "idle" });
   const [busy, setBusy] = useState(false);
   const [hasBridge, setHasBridge] = useState(false);
@@ -26,6 +27,7 @@ export function AboutClient({ desktopMode, packageVersion }: { desktopMode: bool
     void bridge.getVersion().then((info) => {
       setVersion(info.version);
       setPackaged(info.packaged);
+      setPlatform(info.platform);
     });
     void bridge.getState().then(setState).catch(() => undefined);
     bridge.onStatus(setState);
@@ -63,6 +65,16 @@ export function AboutClient({ desktopMode, packageVersion }: { desktopMode: bool
     await bridge.install();
   }
 
+  const platformLabel = packaged
+    ? platform === "darwin"
+      ? " · macOS 安装版"
+      : platform === "win32"
+        ? " · Windows 安装版"
+        : " · 桌面安装版"
+    : desktopMode
+      ? " · 开发模式"
+      : " · 网页版";
+
   const statusText =
     state.status === "checking"
       ? "正在检查 GitHub Release…"
@@ -76,9 +88,14 @@ export function AboutClient({ desktopMode, packageVersion }: { desktopMode: bool
               ? "当前已是最新版本"
               : state.status === "error"
                 ? state.message || "更新失败"
-                : state.status === "dev"
-                  ? "开发模式下不执行自动更新"
-                  : "等待检查更新";
+                : state.status === "unsupported"
+                  ? state.message ||
+                    (platform === "darwin"
+                      ? "macOS 版本暂不支持应用内自动更新，请从 GitHub Releases 下载最新 DMG。"
+                      : "当前平台暂不支持应用内自动更新，请从 GitHub Releases 下载最新版本。")
+                  : state.status === "dev"
+                    ? "开发模式下不执行自动更新"
+                    : "等待检查更新";
 
   return (
     <div className="mx-auto max-w-4xl px-5 pb-24 pt-7 sm:px-8 lg:pb-12 lg:pt-9">
@@ -94,7 +111,7 @@ export function AboutClient({ desktopMode, packageVersion }: { desktopMode: bool
             <div className="grid size-12 place-items-center rounded-2xl bg-[var(--accent)]/[0.09] text-[var(--accent)]"><Rocket className="size-6" /></div>
             <div>
               <h2 className="text-lg font-semibold">NovaFlow Studio</h2>
-              <p className="mt-1 text-[12px] text-[var(--muted)]">当前版本 v{version}{packaged ? " · Windows 安装版" : desktopMode ? " · 开发模式" : " · 网页版"}</p>
+              <p className="mt-1 text-[12px] text-[var(--muted)]">当前版本 v{version}{platformLabel}</p>
             </div>
           </div>
           <a href="https://github.com/jxy162/novaflow-studio/releases" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] px-3 py-2 text-[10px] text-[var(--muted)] transition hover:border-white/[0.14] hover:text-white">
@@ -108,13 +125,13 @@ export function AboutClient({ desktopMode, packageVersion }: { desktopMode: bool
               {state.status === "error" ? <TriangleAlert className="size-4 text-red-400" /> : state.status === "downloaded" || state.status === "not-available" ? <CheckCircle2 className="size-4 text-[var(--success)]" /> : state.status === "downloading" || state.status === "checking" || busy ? <LoaderCircle className="size-4 animate-spin text-[var(--accent)]" /> : <ShieldCheck className="size-4 text-[var(--accent)]" />}
               <div>
                 <div className="text-[12px] font-medium">{statusText}</div>
-                <div className="mt-0.5 text-[10px] text-[var(--subtle)]">{state.status === "downloading" ? `${bytes(state.transferred)} / ${bytes(state.total)}` : "更新包会在应用退出时自动安装"}</div>
+                <div className="mt-0.5 text-[10px] text-[var(--subtle)]">{state.status === "downloading" ? `${bytes(state.transferred)} / ${bytes(state.total)}` : state.status === "unsupported" ? "请前往 GitHub Releases 手动下载安装" : "更新包会在应用退出时自动安装"}</div>
               </div>
             </div>
             <div className="flex gap-2">
               {state.status === "available" ? <Button size="sm" variant="secondary" onClick={() => void download()} disabled={busy}><Download className="size-3.5" /> 下载更新</Button> : null}
               {state.status === "downloaded" ? <Button size="sm" onClick={() => void install()}><Rocket className="size-3.5" /> 重启并安装</Button> : null}
-              <Button size="sm" variant="secondary" onClick={() => void check()} disabled={busy || state.status === "downloading"}><RefreshCw className="size-3.5" /> 检查更新</Button>
+              {state.status !== "unsupported" ? <Button size="sm" variant="secondary" onClick={() => void check()} disabled={busy || state.status === "downloading"}><RefreshCw className="size-3.5" /> 检查更新</Button> : null}
             </div>
           </div>
           {state.status === "downloading" ? (
