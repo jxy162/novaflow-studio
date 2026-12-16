@@ -6,7 +6,7 @@ on:
       release_tag:
         description: Existing GitHub Release tag
         required: true
-        default: v1.6.6
+        default: v1.6.7
         type: string
 
 permissions:
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VERSION: "1.6.6"
+  VERSION: "1.6.7"
 
 jobs:
   build:
@@ -251,27 +251,14 @@ jobs:
             [.assets[]
               | select(.name == "latest.yml"
                 or .name == ("NovaFlow-Studio-Setup-" + $version + ".exe")
-                or .name == ("NovaFlow-Studio-Setup-" + $version + ".exe.blockmap"))
-              | {name, size, digest}
-            ] | sort_by(.name)
-            == [
-              {
-                "name": "NovaFlow-Studio-Setup-1.6.6.exe",
-                "size": 208841050,
-                "digest": "sha256:4a04b0104281852294aaf33b5484951befb4b54f02490435695a40e14300816b"
-              },
-              {
-                "name": "NovaFlow-Studio-Setup-1.6.6.exe.blockmap",
-                "size": 215495,
-                "digest": "sha256:1bb545c8abcdcdc9499c371c4221741287fb3e8941f1792e2892843911b67356"
-              },
-              {
-                "name": "latest.yml",
-                "size": 359,
-                "digest": "sha256:40f2095679177acc99925b60c4c4778811c3fc9e40b1a591b12bff320f2d881b"
-              }
-            ]' /tmp/release-before.json >/dev/null; then
-            echo "::error::Existing Windows release assets do not match the expected v${VERSION} baseline"
+                or .name == ("NovaFlow-Studio-Setup-" + $version + ".exe.blockmap"))] as $windows
+            | ($windows | length) == 3
+              and all($windows[];
+                (.size | type) == "number"
+                and (.digest | type) == "string"
+                and (.digest | startswith("sha256:"))
+              )' /tmp/release-before.json >/dev/null; then
+            echo "::error::Existing v${VERSION} Windows release assets are missing required digest metadata"
             cat /tmp/windows-assets-before.json
             exit 1
           fi

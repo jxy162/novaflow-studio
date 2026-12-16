@@ -1,6 +1,6 @@
 {
   "name": "novaflow-studio",
-  "version": "1.6.6",
+  "version": "1.6.7",
   "private": true,
   "description": "Lightweight node-based AI video studio with self-hosted web, Windows, and macOS desktop editions",
   "license": "MIT",
