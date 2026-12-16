@@ -6,6 +6,8 @@
 > 分支：`main`  
 > 基线提交：`ee43cc32ef426305ce945329445e70e5e6e585aa`  
 > 当前状态：工作区有未提交的跨平台改动；**尚未创建 macOS 工作流，尚未执行 macOS 构建、签名验证、上传或推送。**
+>
+> **接手后更新（2026-12-17）**：以下 §0–§9 保留交接时的原始记录；接手后的提交、真实 macOS CI 验证、Release 资产与 Windows 资产核对结果见 §10。
 
 ## 0. 本次交接范围
 
@@ -590,12 +592,13 @@ Invoke-RestMethod -Method Post `
 
 1. **ad-hoc 签名与 `--timestamp`**
    - 已检查 `@electron/osx-sign@1.3.3`：未显式配置 timestamp 时可能默认向 `codesign` 传入 `--timestamp`。
-   - 首次 CI 如因无证书环境下的时间戳服务失败，可在 `electron-builder.yml` 的 `mac` 下增加：
+   - 当前 `electron-builder.yml` 的 `mac` 下已配置：
 
      ```yaml
      timestamp: "none"
      ```
 
+   - 该配置已由真实 macOS x64/arm64 CI 验证通过，用于 ad-hoc 签名，必须保留。
    - 不要修改 `node_modules` 内依赖源码。
 
 2. **不要设置 `CSC_IDENTITY_AUTO_DISCOVERY=false`**
@@ -702,3 +705,51 @@ git add package.json pnpm-lock.yaml `
 - [ ] 修复首轮 CI 可能出现的问题并重新触发
 - [ ] 上传 DMG 到 `v1.6.6` Release
 - [ ] 验证 Windows 资产未变并记录两个 DMG 的大小与 SHA256
+
+## 10. 接手后完成记录（2026-12-17）
+
+本节记录接手完成后的实际结果；§9 的未勾选清单保留为接手时的起点。
+
+### 10.1 提交与工作流
+
+- `e25508c` `ci: add macOS DMG build workflow`：新增 `.github/workflows/build-macos.yml`，配置 `mac.timestamp: "none"`，补齐 `docs/desktop.md` 末尾换行。
+- `48fbd22` `ci: harden macOS release verification`：修正 macOS 源 trace 符号链接误报，增加 main 分支限制、runtime 内 Mach-O 逐个验签与架构检查、Windows 资产基线及全量非 DMG 资产不变校验。
+- `7bb0bbe` `fix: canonicalize runtime path in desktop smoke test`：修复 macOS `mktemp` 的 `/var` 与 Node `require.resolve` 的 `/private/var` 前缀不一致导致的 smoke 误报。
+- 以上提交均已推送到 `origin/main`；macOS 产物由 `main@7bb0bbeb561d068d85699f990d87258f4476b688` 构建。
+- 构建期间 GitHub 托管 arm64 runner 触发容量限制，首轮 `Build arm64` 未分配 runner 被取消；对同一 run 的失败 job 执行 `gh run rerun --job` 后成功，x64 成功结果被复用。
+
+### 10.2 真实 macOS CI 结果
+
+- Workflow run：[49851070738](https://github.com/jxy162/novaflow-studio/actions/runs/49851070738)（attempt 2），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- 两个架构均在真实 macOS runner 上完成：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`、`pnpm desktop:prepare`、DMG 构建、DMG 挂载/复制、Bundle 元数据校验、签名校验、Mach-O 架构校验、runtime smoke 测试。
+- 签名：`identityName=-`、`identityHash=none`；应用 `Signature=adhoc`、`TeamIdentifier=not set`；x64 与 arm64 各校验了 133 个 runtime Mach-O 的 ad-hoc 签名与目标架构。
+- 运行时：`ffmpeg`/`ffprobe`、嵌入式 PostgreSQL、迁移、sharp/libvips、Next.js `/api/health`、Worker 启动均通过 smoke 测试；`/api/health` 返回 `{"status":"ok"}`。
+- Release 中没有 `latest-mac.yml`；构建、下载和上传后均有断言。
+
+### 10.3 最终 Release 资产（v1.6.6）
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-1.6.6-x64.dmg` | 316126176 | `ad127cf9082d12100e8c457e0fbae7f578da8402885b17001386e79e44e00dbd` |
+| `NovaFlow-Studio-1.6.6-arm64.dmg` | 284922462 | `25e6dc446f62519989692558f99f7ba8e70a2bd4d23fd5960178b380cf905f69` |
+
+原 Windows 资产在上传前后的 `id`、`name`、`size`、`digest`、`updated_at` 全部一致，未被删除或替换：
+
+| Windows 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `latest.yml` | 359 | `40f2095679177acc99925b60c4c4778811c3fc9e40b1a591b12bff320f2d881b` |
+| `NovaFlow-Studio-Setup-1.6.6.exe` | 208841050 | `4a04b0104281852294aaf33b5484951befb4b54f02490435695a40e14300816b` |
+| `NovaFlow-Studio-Setup-1.6.6.exe.blockmap` | 215495 | `1bb545c8abcdcdc9499c371c4221741287fb3e8941f1792e2892843911b67356` |
+
+说明：`v1.6.6` tag 仍指向 `57a6e38650643399a2c8780020d69c5660db9d09`；本次按交接要求向既有 v1.6.6 Release 增补 DMG，未移动 tag，也未改动 Windows 资产。Windows 资产来自原 tag 构建，DMG 来自包含 macOS 跨平台改动的 `main@7bb0bbe`。
+
+### 10.4 本地回归
+
+- `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`（9 个测试文件、41 个测试）、`pnpm build`：通过。
+- `pnpm desktop:prepare`、Windows x64 `smoke-desktop-runtime.mjs`、`electron-builder --win dir --x64` 打包及打包后 runtime smoke：通过。
+- Docker：隔离 Compose 项目 `novaflow-handoff-verify` 执行 `up -d --build`，`db`/`web`/`worker` 均为 healthy，迁移成功，`/api/health` 返回 `status=ok`，`/login` 返回 HTTP 200；测试后已清理隔离容器、网络和卷，未触碰既有 `novaflow_*` 数据卷。
+
+### 10.5 验收声明与未验证项
+
+- **当前仅为 ad-hoc 签名，未使用 Apple Developer ID 证书，未通过 Apple 公证。** 首次打开可能触发 Gatekeeper，需要在“应用程序”中右键应用 → 打开，或在“系统设置 → 隐私与安全性”中允许。
+- CI 已在真实 macOS runner 上验证签名、架构、Bundle 元数据与 runtime smoke；但 CI 不能替代真机 Gatekeeper 图形界面和完整 Electron 应用窗口的人工首次打开验证，该项仍需在真实 Mac 上执行。
