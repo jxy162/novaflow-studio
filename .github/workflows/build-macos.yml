@@ -1,0 +1,280 @@
+name: Build macOS DMG
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing GitHub Release tag
+        required: true
+        default: v1.6.6
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-macos-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+env:
+  VERSION: "1.6.6"
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Validate requested release and package version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          test "$RELEASE_TAG" = "v${VERSION}"
+          test "$(node -p "require('./package.json').version")" = "$VERSION"
+          echo "Release tag: $RELEASE_TAG; package version: $VERSION"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Prepare desktop runtime
+        run: pnpm desktop:prepare
+
+      - name: Validate runtime boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          STANDALONE_OUTPUT="$(find .next/standalone -maxdepth 3 \( -name runtime -o -name release \) -print | head -n 5)"
+          if [ -n "$STANDALONE_OUTPUT" ]; then
+            echo "::error::.next/standalone contains unexpected runtime/release output"
+            echo "$STANDALONE_OUTPUT"
+            exit 1
+          fi
+
+          ENV_FILES="$(find desktop/runtime \( -name '.env' -o -name '.env.*' \) -print | head -n 5)"
+          if [ -n "$ENV_FILES" ]; then
+            echo "::error::desktop/runtime contains environment files"
+            echo "$ENV_FILES"
+            exit 1
+          fi
+
+          for dir in .next/standalone/.next/node_modules desktop/runtime/server/.next/node_modules; do
+            if [ -d "$dir" ]; then
+              SYMLINKS="$(find "$dir" -type l -print | head -n 5)"
+              if [ -n "$SYMLINKS" ]; then
+                echo "::error::$dir contains symlinks that were not materialized"
+                echo "$SYMLINKS"
+                exit 1
+              fi
+            fi
+          done
+
+      - name: Build DMG
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          pnpm exec electron-builder --mac dmg --${ARCH} --publish never
+          test -f "release/NovaFlow-Studio-${VERSION}-${ARCH}.dmg"
+          if [ -e release/latest-mac.yml ]; then
+            echo "::error::latest-mac.yml must not be generated for macOS builds"
+            exit 1
+          fi
+          ls -lh "release/NovaFlow-Studio-${VERSION}-${ARCH}.dmg"
+
+      - name: Verify DMG bundle, signature, architecture, and runtime
+        shell: bash
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+
+          MOUNT_DIR="$(mktemp -d)"
+          COPY_DIR="$(mktemp -d)"
+          cleanup() {
+            hdiutil detach "$MOUNT_DIR" -quiet >/dev/null 2>&1 || true
+            rm -rf "$MOUNT_DIR" "$COPY_DIR"
+          }
+          trap cleanup EXIT
+
+          hdiutil attach -nobrowse -readonly \
+            -mountpoint "$MOUNT_DIR" \
+            "release/NovaFlow-Studio-${VERSION}-${ARCH}.dmg"
+
+          APP_PATH="$(find "$MOUNT_DIR" -maxdepth 2 -name 'NovaFlow Studio.app' -type d -print | head -n 1)"
+          test -n "$APP_PATH"
+          ditto "$APP_PATH" "$COPY_DIR/NovaFlow Studio.app"
+          hdiutil detach "$MOUNT_DIR" -quiet
+
+          APP="$COPY_DIR/NovaFlow Studio.app"
+          PLIST="$APP/Contents/Info.plist"
+
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")" = "studio.novaflow.desktop"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")" = "$VERSION"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")" = "13.0"
+
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          SIGN_INFO="$(codesign --display --verbose=4 "$APP" 2>&1)"
+          printf '%s\n' "$SIGN_INFO"
+          grep -q 'Signature=adhoc' <<<"$SIGN_INFO"
+
+          WANTED="x86_64"
+          if [ "$ARCH" = "arm64" ]; then
+            WANTED="arm64"
+          fi
+
+          MAIN="$APP/Contents/MacOS/NovaFlow Studio"
+          FRAMEWORK="$APP/Contents/Frameworks/Electron Framework.framework/Electron Framework"
+
+          for binary in "$MAIN" "$FRAMEWORK"; do
+            test -f "$binary"
+            ARCHS="$(lipo -archs "$binary" 2>/dev/null || file -b "$binary")"
+            printf '%s: %s\n' "$binary" "$ARCHS"
+            grep -Fq "$WANTED" <<<"$ARCHS"
+          done
+
+          node scripts/smoke-desktop-runtime.mjs \
+            "$APP/Contents/Resources/runtime" \
+            --expected-arch "$ARCH"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dmg-${{ matrix.arch }}
+          path: release/NovaFlow-Studio-${{ env.VERSION }}-${{ matrix.arch }}.dmg
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: Upload DMGs to release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dmg-*
+          path: release
+          merge-multiple: true
+
+      - name: Validate downloaded artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "release/NovaFlow-Studio-${VERSION}-x64.dmg"
+          test -f "release/NovaFlow-Studio-${VERSION}-arm64.dmg"
+          test ! -e release/latest-mac.yml
+          test "$(find release -maxdepth 1 -type f | wc -l | tr -d ' ')" = "2"
+          test "$(find release -maxdepth 1 -type f -name '*.dmg' | wc -l | tr -d ' ')" = "2"
+
+      - name: Snapshot existing Windows assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" > /tmp/release-before.json
+          test "$(jq -r '.tag_name' /tmp/release-before.json)" = "$RELEASE_TAG"
+          test "$(jq -r '.draft' /tmp/release-before.json)" = "false"
+          test "$(jq -r '.prerelease' /tmp/release-before.json)" = "false"
+          jq -S --arg version "$VERSION" '[
+            .assets[]
+            | select(
+                .name == "latest.yml"
+                or .name == ("NovaFlow-Studio-Setup-" + $version + ".exe")
+                or .name == ("NovaFlow-Studio-Setup-" + $version + ".exe.blockmap")
+              )
+            | {name, size, digest}
+          ] | sort_by(.name)' /tmp/release-before.json > /tmp/windows-assets-before.json
+          test "$(jq 'length' /tmp/windows-assets-before.json)" -eq 3
+
+      - name: Upload DMGs only
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$RELEASE_TAG" \
+            "release/NovaFlow-Studio-${VERSION}-x64.dmg" \
+            "release/NovaFlow-Studio-${VERSION}-arm64.dmg" \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber
+
+      - name: Verify release and unchanged Windows assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" > /tmp/release-after.json
+
+          jq -S --arg version "$VERSION" '[
+            .assets[]
+            | select(
+                .name == "latest.yml"
+                or .name == ("NovaFlow-Studio-Setup-" + $version + ".exe")
+                or .name == ("NovaFlow-Studio-Setup-" + $version + ".exe.blockmap")
+              )
+            | {name, size, digest}
+          ] | sort_by(.name)' /tmp/release-after.json > /tmp/windows-assets-after.json
+          diff -u /tmp/windows-assets-before.json /tmp/windows-assets-after.json
+
+          for arch in x64 arm64; do
+            name="NovaFlow-Studio-${VERSION}-${arch}.dmg"
+            file="release/${name}"
+            test -f "$file"
+            test "$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .size' /tmp/release-after.json)" = "$(stat -c '%s' "$file")"
+            test "$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .digest' /tmp/release-after.json)" = "sha256:$(sha256sum "$file" | awk '{print $1}')"
+          done
+
+          if jq -e '.assets[] | select(.name == "latest-mac.yml")' /tmp/release-after.json >/dev/null; then
+            echo "::error::latest-mac.yml must not exist in the release"
+            exit 1
+          fi
+
+          {
+            echo "## macOS ${VERSION} DMG"
+            echo
+            echo "- Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"
+            echo
+            for arch in x64 arm64; do
+              file="release/NovaFlow-Studio-${VERSION}-${arch}.dmg"
+              sha256sum "$file"
+              ls -lh "$file"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
