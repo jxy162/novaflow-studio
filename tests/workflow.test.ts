@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowedExtraInputDataTypes,
   createExtraPort,
   changeExtraPortDataType,
+  defaultExtraInputDataType,
   GraphSchema,
   createWorkflowGraph,
   executionPlan,
@@ -102,6 +104,16 @@ describe("workflow graph", () => {
 
     const retyped = changeExtraPortDataType("edit", "inputs", extraPorts, text.id, "audio");
     expect(retyped.find((port) => port.id === text.id)).toMatchObject({ dataType: "audio", label: "Audio 2" });
+  });
+
+  it("only opens extra input types that the node can consume", () => {
+    expect(allowedExtraInputDataTypes("video")).toEqual(["text"]);
+    expect(defaultExtraInputDataType("video")).toBe("text");
+    expect(allowedExtraInputDataTypes("edit")).toEqual(["video"]);
+    expect(defaultExtraInputDataType("edit")).toBe("video");
+    expect(allowedExtraInputDataTypes("output")).toEqual(["video", "image", "audio"]);
+    expect(allowedExtraInputDataTypes("camera")).toEqual([]);
+    expect(allowedExtraInputDataTypes("prompt")).toEqual([]);
   });
 
   it("validates edges against base and custom ports", () => {

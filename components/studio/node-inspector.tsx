@@ -32,6 +32,7 @@ import {
   MAX_EXTRA_OUTPUT_PORTS,
   NODE_DATA_TYPE_LABELS,
   NODE_DEFINITIONS,
+  allowedExtraInputDataTypes,
   canCustomizeNodeInputs,
   canCustomizeNodeOutputs,
   changeExtraPortDataType,
@@ -42,7 +43,6 @@ import {
 import { NODE_DEFAULT_CONFIG } from "@/lib/node-defaults";
 import { getProviderModels } from "@/lib/provider-presets";
 import {
-  NODE_DATA_TYPES,
   modelModeLabel,
   modelSupportsImage,
   modelSupportsVideo,
@@ -308,6 +308,7 @@ function PortEditor({
   const extraInputs = extraPorts?.inputs ?? [];
   const extraOutputs = extraPorts?.outputs ?? [];
   const ports = getNodePorts(nodeType, extraPorts);
+  const allowedInputTypes = allowedExtraInputDataTypes(nodeType);
   const canAddInput = canCustomizeNodeInputs(nodeType) && extraInputs.length < MAX_EXTRA_INPUT_PORTS;
   const canAddOutput = canCustomizeNodeOutputs(nodeType) && extraOutputs.length < MAX_EXTRA_OUTPUT_PORTS;
 
@@ -333,41 +334,44 @@ function PortEditor({
         </span>
       </div>
       <p className="mt-1.5 text-[9px] leading-4 text-[var(--subtle)]">
-        基础端口保持固定；额外输入按数据类型参与节点执行，额外输出共享节点结果。
+        基础端口保持固定；额外输入仅开放节点已支持的输入类型，额外输出共享节点结果。
       </p>
 
       {extraInputs.length || canAddInput ? (
         <div className="mt-3 space-y-1.5">
           <div className="text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)]">额外输入</div>
-          {extraInputs.map((port) => (
-            <div key={port.id} className="flex items-center gap-2">
-              <Select
-                value={port.dataType}
-                onChange={(event) =>
-                  onChange({
-                    ...extraPorts,
-                    inputs: changeExtraPortDataType(nodeType, "inputs", extraPorts, port.id, event.target.value as NodeDataType)
-                  })
-                }
-                className="h-8 w-[76px] shrink-0 text-[10px]"
-                aria-label={`${port.label} 数据类型`}
-              >
-                {NODE_DATA_TYPES.map((type) => (
-                  <option key={type} value={type}>{NODE_DATA_TYPE_LABELS[type]}</option>
-                ))}
-              </Select>
-              <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--muted-strong)]">{port.label}</span>
-              <button
-                type="button"
-                onClick={() => onChange({ ...extraPorts, inputs: extraInputs.filter((item) => item.id !== port.id) })}
-                className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
-                title="移除输入端口"
-                aria-label={`移除输入端口 ${port.label}`}
-              >
-                <Trash2 className="size-3" />
-              </button>
-            </div>
-          ))}
+          {extraInputs.map((port) => {
+            const inputTypeOptions = allowedInputTypes.includes(port.dataType) ? allowedInputTypes : [port.dataType, ...allowedInputTypes];
+            return (
+              <div key={port.id} className="flex items-center gap-2">
+                <Select
+                  value={port.dataType}
+                  onChange={(event) =>
+                    onChange({
+                      ...extraPorts,
+                      inputs: changeExtraPortDataType(nodeType, "inputs", extraPorts, port.id, event.target.value as NodeDataType)
+                    })
+                  }
+                  className="h-8 w-[76px] shrink-0 text-[10px]"
+                  aria-label={`${port.label} 数据类型`}
+                >
+                  {inputTypeOptions.map((type) => (
+                    <option key={type} value={type}>{NODE_DATA_TYPE_LABELS[type]}</option>
+                  ))}
+                </Select>
+                <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--muted-strong)]">{port.label}</span>
+                <button
+                  type="button"
+                  onClick={() => onChange({ ...extraPorts, inputs: extraInputs.filter((item) => item.id !== port.id) })}
+                  className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
+                  title="移除输入端口"
+                  aria-label={`移除输入端口 ${port.label}`}
+                >
+                  <Trash2 className="size-3" />
+                </button>
+              </div>
+            );
+          })}
           {canAddInput ? (
             <Button type="button" size="sm" variant="subtle" className="h-7 w-full justify-center text-[10px]" onClick={addInput}>
               <Plus className="size-3" /> 添加输入端口

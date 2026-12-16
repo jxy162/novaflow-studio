@@ -184,7 +184,7 @@ export const NODE_DEFINITIONS: Record<
     description: "调用文生图 / 图生图模型",
     color: "#38bdf8",
     inputs: [
-      { id: "prompt", label: "Prompt", dataType: "text" },
+      { id: "prompt", label: "Prompt", dataType: "text", multiple: true },
       { id: "image", label: "Reference", dataType: "image" }
     ],
     outputs: [{ id: "image", label: "Image", dataType: "image" }]
@@ -208,7 +208,7 @@ export const NODE_DEFINITIONS: Record<
     description: "调用已连接的视频模型 API",
     color: "#c6ff4a",
     inputs: [
-      { id: "prompt", label: "Prompt", dataType: "text" },
+      { id: "prompt", label: "Prompt", dataType: "text", multiple: true },
       { id: "image", label: "Image", dataType: "image" }
     ],
     outputs: [{ id: "video", label: "Video", dataType: "video" }]
@@ -252,9 +252,9 @@ export const NODE_DEFINITIONS: Record<
     description: "把生成结果登记到资产库",
     color: "#75e6a4",
     inputs: [
-      { id: "video", label: "Video", dataType: "video" },
-      { id: "image", label: "Image", dataType: "image" },
-      { id: "audio", label: "Audio", dataType: "audio" }
+      { id: "video", label: "Video", dataType: "video", multiple: true },
+      { id: "image", label: "Image", dataType: "image", multiple: true },
+      { id: "audio", label: "Audio", dataType: "audio", multiple: true }
     ],
     outputs: []
   }
@@ -284,8 +284,20 @@ export function getNodePorts(nodeType: WorkflowNodeType, extraPorts?: NodeExtraP
   };
 }
 
+const EXTRA_INPUT_DATA_TYPES: Partial<Record<WorkflowNodeType, NodeDataType[]>> = {
+  imageGen: ["text"],
+  video: ["text"],
+  edit: ["video"],
+  stitch: ["video"],
+  output: ["video", "image", "audio"]
+};
+
+export function allowedExtraInputDataTypes(nodeType: WorkflowNodeType): NodeDataType[] {
+  return EXTRA_INPUT_DATA_TYPES[nodeType] ?? [];
+}
+
 export function canCustomizeNodeInputs(nodeType: WorkflowNodeType) {
-  return NODE_DEFINITIONS[nodeType].inputs.length > 0;
+  return allowedExtraInputDataTypes(nodeType).length > 0;
 }
 
 export function canCustomizeNodeOutputs(nodeType: WorkflowNodeType) {
@@ -293,10 +305,7 @@ export function canCustomizeNodeOutputs(nodeType: WorkflowNodeType) {
 }
 
 export function defaultExtraInputDataType(nodeType: WorkflowNodeType): NodeDataType {
-  if (nodeType === "imageGen" || nodeType === "video") return "image";
-  if (nodeType === "edit" || nodeType === "stitch") return "video";
-  if (nodeType === "camera" || nodeType === "extractFrame" || nodeType === "output") return "video";
-  return NODE_DEFINITIONS[nodeType].inputs[0]?.dataType ?? "text";
+  return allowedExtraInputDataTypes(nodeType)[0] ?? NODE_DEFINITIONS[nodeType].inputs[0]?.dataType ?? "text";
 }
 
 function nextExtraPortLabel(

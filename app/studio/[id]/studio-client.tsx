@@ -105,6 +105,15 @@ function incomingVideoSources(nodeId: string, nodes: StudioNode[], edges: Edge[]
   });
 }
 
+function estimateVideoOutputs(nodeId: string, nodes: StudioNode[]): number {
+  const node = nodes.find((item) => item.id === nodeId);
+  if (node?.data.nodeType === "video") {
+    const count = Number(node.data.config.count);
+    return Math.max(1, Math.min(4, Math.round(Number.isFinite(count) ? count : 1)));
+  }
+  return 1;
+}
+
 function estimateVideoDuration(
   nodeId: string,
   nodes: StudioNode[],
@@ -141,12 +150,17 @@ function estimateVideoDuration(
     const upstream = incomingVideoSources(nodeId, nodes, edges);
     const clips = Array.isArray(config.clips) ? config.clips : [];
     let total = 0;
-    upstream.forEach((source, index) => {
-      const rawClip = clips[index];
-      const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
+    let clipIndex = 0;
+    for (const source of upstream) {
       const sourceDuration = estimateVideoDuration(source.sourceId, nodes, edges, assets, nextStack);
-      total += normalizeClip({ key: source.edgeId, label: source.label, sourceDuration, config: clipConfig }).duration;
-    });
+      const variantCount = estimateVideoOutputs(source.sourceId, nodes);
+      for (let variant = 0; variant < variantCount; variant += 1) {
+        const rawClip = clips[clipIndex];
+        const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
+        total += normalizeClip({ key: `${source.edgeId}:${variant}`, label: source.label, sourceDuration, config: clipConfig }).duration;
+        clipIndex += 1;
+      }
+    }
     return total > 0 ? total : 5;
   }
   return 5;
@@ -155,23 +169,55 @@ function estimateVideoDuration(
 function buildTimelineItemsForNode(node: StudioNode, nodes: StudioNode[], edges: Edge[], assets: StudioAsset[]): TimelineClipItem[] {
   const sources = incomingVideoSources(node.id, nodes, edges);
   const clips = Array.isArray(node.data.config.clips) ? node.data.config.clips : [];
-  return sources.map((source, index) => {
+  const items: TimelineClipItem[] = [];
+  let clipIndex = 0;
+  for (const source of sources) {
     const sourceNode = nodes.find((item) => item.id === source.sourceId);
-    const rawClip = clips[index];
-    const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
     let thumbnailUrl: string | null | undefined;
     if (sourceNode?.data.nodeType === "videoInput") {
       const asset = assets.find((item) => item.id === String(sourceNode.data.config.assetId || ""));
       thumbnailUrl = asset?.thumbnailUrl ?? null;
     }
-    return {
-      key: source.edgeId,
-      label: source.label,
-      sourceDuration: estimateVideoDuration(source.sourceId, nodes, edges, assets),
-      thumbnailUrl,
-      config: clipConfig
-    };
-  });
+    const sourceDuration = estimateVideoDuration(source.sourceId, nodes, edges, assets);
+    const variantCount = estimateVideoOutputs(source.sourceId, nodes);
+    for (let variant = 0; variant < variantCount; variant += 1) {
+      const rawClip = clips[clipIndex];
+      const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
+      items.push({
+        key: variantCount > 1 ? `${source.edgeId}::${variant}` : source.edgeId,
+        label: variantCount > 1 ? `${source.label} #${variant + 1}` : source.label,
+        sourceDuration,
+        thumbnailUrl,
+        config: clipConfig
+      });
+      clipIndex += 1;
+    }
+  }
+  return items;
+}
+
+function checkConnection(
+  connection: Pick<Connection, "source" | "target" | "sourceHandle" | "targetHandle">,
+  nodes: StudioNode[],
+  edges: Edge[]
+): { ok: boolean; reason?: string } {
+  if (!connection.source || !connection.target || !connection.sourceHandle || !connection.targetHandle) {
+    return { ok: false, reason: "无效的端口连接" };
+  }
+  if (connection.source === connection.target) return { ok: false, reason: "不能把节点连接到自身" };
+  const sourceNode = nodes.find((node) => node.id === connection.source);
+  const targetNode = nodes.find((node) => node.id === connection.target);
+  if (!sourceNode || !targetNode) return { ok: false, reason: "连接节点不存在" };
+  const sourcePort = getNodePorts(sourceNode.data.nodeType, sourceNode.data.extraPorts).outputs.find((port) => port.id === connection.sourceHandle);
+  const targetPort = getNodePorts(targetNode.data.nodeType, targetNode.data.extraPorts).inputs.find((port) => port.id === connection.targetHandle);
+  if (!sourcePort || !targetPort) return { ok: false, reason: "连接端口不存在" };
+  if (sourcePort.dataType !== targetPort.dataType) {
+    return { ok: false, reason: `端口数据类型不匹配（${sourcePort.dataType} → ${targetPort.dataType}）` };
+  }
+  if (!targetPort.multiple && edges.some((edge) => edge.target === connection.target && edge.targetHandle === connection.targetHandle)) {
+    return { ok: false, reason: "该输入端口只允许一条连接，请先断开已有连线" };
+  }
+  return { ok: true };
 }
 
 export function StudioClient(props: {
@@ -294,6 +340,9 @@ function StudioEditor({
   }, [assets, edges, nodes]);
   const selectedTimelineClips = selectedNode ? timelineClipsByNode[selectedNode.id] ?? [] : [];
   const incomingVideoCount = selectedTimelineClips.length;
+  const selectedHasMultiVideoSource = selectedNode
+    ? incomingVideoSources(selectedNode.id, nodes, edges).some((source) => estimateVideoOutputs(source.sourceId, nodes) > 1)
+    : false;
 
   useEffect(() => {
     return () => eventSourceRef.current?.close();
@@ -485,6 +534,11 @@ function StudioEditor({
   const onConnect = useCallback(
     (connection: Connection) => {
       if (!canEdit) return;
+      const allowed = checkConnection(connection, nodesRef.current, edgesRef.current);
+      if (!allowed.ok) {
+        toast.error(allowed.reason || "无法连接这两个端口");
+        return;
+      }
       pushHistory(true);
       setEdges((current) =>
         addEdge(
@@ -501,7 +555,7 @@ function StudioEditor({
       );
       markChanged();
     },
-    [markChanged, pushHistory, setEdges]
+    [canEdit, markChanged, pushHistory, setEdges]
   );
 
   function addNode(type: WorkflowNodeType, position?: { x: number; y: number }) {
@@ -645,6 +699,7 @@ function StudioEditor({
     if (!node) return;
     const currentEdges = edgesRef.current;
     const sources = incomingVideoSources(selectedNodeId, nodesRef.current, currentEdges);
+    if (sources.some((source) => estimateVideoOutputs(source.sourceId, nodesRef.current) > 1)) return;
     const sourceIds = new Set(sources.map((source) => source.edgeId));
     const videoEdges = currentEdges.filter((edge) => sourceIds.has(edge.id));
     if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= videoEdges.length || toIndex >= videoEdges.length) return;
@@ -1094,7 +1149,7 @@ function StudioEditor({
                 focused={focusedNodeId === selectedNode.id}
                 onToggleFocus={() => (focusedNodeId === selectedNode.id ? exitFocus() : enterFocus(selectedNode.id))}
                 timelineClips={selectedTimelineClips}
-                onReorderClips={canEdit ? reorderSelectedClips : undefined}
+                onReorderClips={canEdit && !selectedHasMultiVideoSource ? reorderSelectedClips : undefined}
                 editable={canEdit}
               />
             </div>
