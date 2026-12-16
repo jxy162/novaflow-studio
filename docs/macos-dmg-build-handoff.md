@@ -7,7 +7,7 @@
 > 基线提交：`ee43cc32ef426305ce945329445e70e5e6e585aa`  
 > 当前状态：工作区有未提交的跨平台改动；**尚未创建 macOS 工作流，尚未执行 macOS 构建、签名验证、上传或推送。**
 >
-> **接手后更新（2026-12-17）**：以下 §0–§9 保留交接时的原始记录；接手后的提交、真实 macOS CI 验证、Release 资产与 Windows 资产核对结果见 §10。
+> **接手后更新（2026-12-17）**：以下 §0–§9 保留交接时的原始记录；v1.6.6 初始交付结果见 §10，UX 升级与修复新版本 **v1.6.7** 的发布记录见 §11。
 
 ## 0. 本次交接范围
 
@@ -710,31 +710,28 @@ git add package.json pnpm-lock.yaml `
 
 本节记录接手完成后的实际结果；§9 的未勾选清单保留为接手时的起点。
 
-### 10.1 提交与工作流
+### 10.1 提交与工作流（v1.6.6 初始交付）
 
 - `e25508c` `ci: add macOS DMG build workflow`：新增 `.github/workflows/build-macos.yml`，配置 `mac.timestamp: "none"`，补齐 `docs/desktop.md` 末尾换行。
 - `48fbd22` `ci: harden macOS release verification`：修正 macOS 源 trace 符号链接误报，增加 main 分支限制、runtime 内 Mach-O 逐个验签与架构检查、Windows 资产基线及全量非 DMG 资产不变校验。
 - `7bb0bbe` `fix: canonicalize runtime path in desktop smoke test`：修复 macOS `mktemp` 的 `/var` 与 Node `require.resolve` 的 `/private/var` 前缀不一致导致的 smoke 误报。
-- `f54a676` `feat: overhaul studio node editing experience`：新增可配置输入/输出端口、平滑曲线连线、剪辑时间轴、节点旁浮窗编辑器、聚焦编辑视图、拟物 3D 内嵌运镜和轨迹回放。
-- `6669932` `fix: align timeline clips with multi-video outputs`：修正多视频输出来源的时间轴 1:N 片段映射；额外输入仅开放节点实际支持的数据类型，并增加连接数据类型及单连接输入校验。
-- 以上提交均已推送到 `origin/main`；最新 macOS 产物由 `main@6669932d921f3f898c99573f7bc08fdf1eaeb331` 构建。
-- 初轮构建与 UX 升级后重建期间，GitHub 托管 arm64 runner 均遇到容量限制且未分配 runner；两次均对同一 run 的失败 job 执行 `gh run rerun --job` 后成功，并复用已成功的 x64 结果。
+- 以上提交均已推送到 `origin/main`；v1.6.6 的 DMG 由 `main@7bb0bbeb561d068d85699f990d87258f4476b688` 构建。
+- 初轮构建期间 GitHub 托管 arm64 runner 触发容量限制，首轮 `Build arm64` 未分配 runner 被取消；对同一 run 的失败 job 执行 `gh run rerun --job` 后成功，x64 成功结果被复用。
 
-### 10.2 真实 macOS CI 结果
+### 10.2 真实 macOS CI 结果（v1.6.6 初始交付）
 
-- 初轮 Workflow run：[49851070738](https://github.com/jxy162/novaflow-studio/actions/runs/49851070738)（attempt 2），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
-- UX 升级后 Workflow run：[49871436664](https://github.com/jxy162/novaflow-studio/actions/runs/49871436664)（attempt 3，head `6669932`），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- Workflow run：[49851070738](https://github.com/jxy162/novaflow-studio/actions/runs/49851070738)（attempt 2），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
 - 两个架构均在真实 macOS runner 上完成：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`、`pnpm desktop:prepare`、DMG 构建、DMG 挂载/复制、Bundle 元数据校验、签名校验、Mach-O 架构校验、runtime smoke 测试。
 - 签名：`identityName=-`、`identityHash=none`；应用 `Signature=adhoc`、`TeamIdentifier=not set`；x64 与 arm64 各校验了 133 个 runtime Mach-O 的 ad-hoc 签名与目标架构。
 - 运行时：`ffmpeg`/`ffprobe`、嵌入式 PostgreSQL、迁移、sharp/libvips、Next.js `/api/health`、Worker 启动均通过 smoke 测试；`/api/health` 返回 `{"status":"ok"}`。
 - Release 中没有 `latest-mac.yml`；构建、下载和上传后均有断言。
 
-### 10.3 最终 Release 资产（v1.6.6，2026-12-17 UX 升级重建）
+### 10.3 v1.6.6 Release 资产（已恢复原始 DMG）
 
 | 资产 | 大小（bytes） | SHA256 |
 | --- | ---: | --- |
-| `NovaFlow-Studio-1.6.6-x64.dmg` | 316201190 | `b870d54a5ecb851716fe6b5dc31c7e3aabf68d9fde7a6e2a78f28060ae004e14` |
-| `NovaFlow-Studio-1.6.6-arm64.dmg` | 285024857 | `ac8687e10691c7208395908c266883954c73c49b766ad0797a72ad69f80c3396` |
+| `NovaFlow-Studio-1.6.6-x64.dmg` | 316126176 | `ad127cf9082d12100e8c457e0fbae7f578da8402885b17001386e79e44e00dbd` |
+| `NovaFlow-Studio-1.6.6-arm64.dmg` | 284922462 | `25e6dc446f62519989692558f99f7ba8e70a2bd4d23fd5960178b380cf905f69` |
 
 原 Windows 资产在上传前后的 `id`、`name`、`size`、`digest`、`updated_at` 全部一致，未被删除或替换：
 
@@ -744,16 +741,48 @@ git add package.json pnpm-lock.yaml `
 | `NovaFlow-Studio-Setup-1.6.6.exe` | 208841050 | `4a04b0104281852294aaf33b5484951befb4b54f02490435695a40e14300816b` |
 | `NovaFlow-Studio-Setup-1.6.6.exe.blockmap` | 215495 | `1bb545c8abcdcdc9499c371c4221741287fb3e8941f1792e2892843911b67356` |
 
-说明：`v1.6.6` tag 仍指向 `57a6e38650643399a2c8780020d69c5660db9d09`；本次按交接要求向既有 v1.6.6 Release 增补并重建 DMG，未移动 tag，也未改动 Windows 资产。Windows 资产来自原 tag 构建；最终 DMG 来自包含 macOS 跨平台改动与 UX 升级的 `main@6669932`。
+说明：`v1.6.6` tag 仍指向 `57a6e38650643399a2c8780020d69c5660db9d09`；Windows 资产来自原 tag 构建且未改动。UX 升级曾短暂使用 v1.6.6 重建，后发现属于新版本发布，已从 run 49851070738 的原始 `dmg-x64` / `dmg-arm64` artifacts 恢复 v1.6.6 DMG，并核对 SHA256 与初始资产一致。UX 升级改由 v1.6.7 发布（见 §11）。
 
-### 10.4 本地回归
+### 10.4 本地回归（初轮）
 
-- UX 升级后：`pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`（11 个测试文件、73 个测试）、`pnpm build` 通过。
-- Windows 版本：`pnpm desktop:dist` 成功生成 `NovaFlow-Studio-Setup-1.6.6.exe`（202648998 bytes，SHA256 `3d7967165cb81e5aa3f2515d04a76452dbaede917d87e71247890c8f66227035`）、blockmap 与 `latest.yml`；`release/win-unpacked` 的 runtime smoke、打包应用实际启动（窗口“概览 · NovaFlow Studio”、`/api/health` ok、`/login` HTTP 200、关闭后服务停止）均通过。此 Windows 构建为本地产物，未上传替换 Release 既有资产。
-- Docker：使用默认项目 `novaflow` 执行 `docker compose up -d --build`，`db`/`web`/`worker` 均为 healthy，迁移成功，`/api/health` 返回 `status=ok`，`/login` 返回 HTTP 200；未保留额外测试栈或测试数据卷。
-- 无头 Edge 验证：Bezier 连线、端口增减与刷新持久化、节点旁 18px 间距浮窗、聚焦放大居中及背景变暗、时间轴修剪/变速/静音/重排/刷新持久化、多视频输出的 3 段时间轴展开、节点内嵌 3D 与轨迹播放均通过，页面无运行时错误。
+- `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`（9 个测试文件、41 个测试）、`pnpm build`：通过。
+- `pnpm desktop:prepare`、Windows x64 `smoke-desktop-runtime.mjs`、`electron-builder --win dir --x64` 打包及打包后 runtime smoke：通过。
 
 ### 10.5 验收声明与未验证项
 
 - **当前仅为 ad-hoc 签名，未使用 Apple Developer ID 证书，未通过 Apple 公证。** 首次打开可能触发 Gatekeeper，需要在“应用程序”中右键应用 → 打开，或在“系统设置 → 隐私与安全性”中允许。
 - CI 已在真实 macOS runner 上验证签名、架构、Bundle 元数据与 runtime smoke；但 CI 不能替代真机 Gatekeeper 图形界面和完整 Electron 应用窗口的人工首次打开验证，该项仍需在真实 Mac 上执行。
+
+## 11. v1.6.7 UX 升级与修复发布记录（2026-12-17）
+
+### 11.1 版本、提交与发布
+
+- 新版本号：`1.6.7`；`package.json`、macOS workflow 的 `VERSION`/`release_tag`、README 与 `docs/release-notes-v1.6.7.md` 已同步更新。
+- `f54a676` `feat: overhaul studio node editing experience`：节点端口自定义、平滑曲线、剪辑时间轴、节点旁浮窗、聚焦编辑视图、拟物 3D 内嵌运镜与轨迹回放。
+- `6669932` `fix: align timeline clips with multi-video outputs`：多视频输出的时间轴 1:N 映射、额外输入类型约束、连接类型与单连接输入校验。
+- `3e64b01` `chore(release): prepare v1.6.7`：版本号升级、macOS workflow 泛化（不再硬编码旧 Windows 基线 digest）、README 与发布说明。
+- Tag：`v1.6.7` → `3e64b01b6b25b3acf996f4c52ee959aff1eba0f0`；Release ID：`485321757`，标题 `NovaFlow Studio v1.6.7`，最新正式版本（非 draft、非 prerelease）。
+- `v1.6.6` 保持原 tag 与原始资产不变；v1.6.7 的 DMG 由 `main@3e64b01` 构建。
+
+### 11.2 最终构建与 CI
+
+- macOS Workflow run：[49881360738](https://github.com/jxy162/novaflow-studio/actions/runs/49881360738)（attempt 1），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- CI run：[49880458232](https://github.com/jxy162/novaflow-studio/actions/runs/49880458232)（head `3e64b01`），`verify` 与 `docker` 均成功。
+- x64 与 arm64 均通过：`identityName=-`、`Signature=adhoc`、`TeamIdentifier=not set`、各 133 个嵌套 runtime Mach-O 验签与架构校验、Bundle 元数据、runtime smoke、上传前后 Release 校验；Release 中无 `latest-mac.yml`。
+
+### 11.3 v1.6.7 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.6.7.exe` | 202648872 | `2bd3ee1972f2eddcedc8e2ecf794e5861c6b9d0509b3075f14e69ebe64c7fd74` |
+| `NovaFlow-Studio-Setup-1.6.7.exe.blockmap` | 211777 | `5c79b97b36fc24e16e245030b55885b23f34d4001f418f253d83697c64a67434` |
+| `latest.yml` | 359 | `4cac796e7cb49d15c345f94fba10c5df923ee8fe96c8322d7afdbeef3d39bcd9` |
+| `NovaFlow-Studio-1.6.7-x64.dmg` | 316203808 | `ac5896e3543ab15b3b0c272261d7e7cb997482e43717e0ff90a53658c22dde1f` |
+| `NovaFlow-Studio-1.6.7-arm64.dmg` | 285024132 | `9bfe50e9b12ca4c78317b2d74606ad97c82477028594d7fcf750ff8cb6885117` |
+
+### 11.4 本地回归与测试
+
+- `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`（11 个测试文件、73 个测试）、`pnpm build`：通过。
+- Docker：默认 `novaflow` 栈执行 `docker compose up -d --build`，`db`/`web`/`worker` 均 healthy，迁移成功，`/api/health` 返回 `status=ok`，web 内 package version 为 `1.6.7`；测试用户与临时工作流已清理，未保留额外测试栈。
+- Windows：`pnpm desktop:dist` 成功构建 v1.6.7 NSIS 安装包及其 blockmap/latest.yml；`release/win-unpacked` runtime smoke 通过；实际启动打包应用，窗口标题“概览 · NovaFlow Studio”，`/api/health` ok、`/login` HTTP 200，关闭后本地服务停止。其产物与 Release v1.6.7 中 Windows 资产 SHA256 一致。
+- 无头 Edge 验证：Bezier 连线、端口增减与刷新持久化、节点旁 18px 间距浮窗、聚焦放大居中及背景变暗、时间轴拖拽修剪/变速/静音/重排/刷新持久化、多视频输出的 3 段时间轴展开及禁用跨组重排、节点内嵌 3D 与轨迹播放均通过，页面无运行时错误。
