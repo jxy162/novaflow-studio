@@ -1,14 +1,42 @@
 import { z } from "zod";
-import { NODE_TYPES, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "./types";
+import {
+  NODE_DATA_TYPES,
+  NODE_TYPES,
+  type NodeDataType,
+  type NodeExtraPorts,
+  type NodePort,
+  type WorkflowEdge,
+  type WorkflowGraph,
+  type WorkflowNode,
+  type WorkflowNodeType
+} from "./types";
+
+export type { NodePort } from "./types";
+
+export const MAX_EXTRA_INPUT_PORTS = 6;
+export const MAX_EXTRA_OUTPUT_PORTS = 6;
 
 const PositionSchema = z.object({ x: z.number(), y: z.number() });
+const NodePortSchema = z.object({
+  id: z.string().min(1).max(80),
+  label: z.string().min(1).max(80),
+  dataType: z.enum(NODE_DATA_TYPES),
+  multiple: z.boolean().optional()
+});
+const ExtraPortsSchema = z
+  .object({
+    inputs: z.array(NodePortSchema).max(MAX_EXTRA_INPUT_PORTS).optional(),
+    outputs: z.array(NodePortSchema).max(MAX_EXTRA_OUTPUT_PORTS).optional()
+  })
+  .optional();
 const NodeSchema = z.object({
   id: z.string().min(1).max(120),
   type: z.enum(NODE_TYPES),
   position: PositionSchema,
   data: z.object({
     label: z.string().max(120).default("Node"),
-    config: z.record(z.string(), z.unknown()).default({})
+    config: z.record(z.string(), z.unknown()).default({}),
+    extraPorts: ExtraPortsSchema
   })
 });
 
@@ -21,7 +49,7 @@ const EdgeSchema = z.object({
   animated: z.boolean().optional()
 });
 
-export const GraphSchema = z
+const GraphBaseSchema = z
   .object({
     nodes: z.array(NodeSchema).max(300),
     edges: z.array(EdgeSchema).max(1000)
@@ -33,6 +61,21 @@ export const GraphSchema = z
         ctx.addIssue({ code: "custom", message: `Duplicate node id: ${node.id}`, path: ["nodes"] });
       }
       ids.add(node.id);
+      const basePorts = NODE_DEFINITIONS[node.type];
+      for (const side of ["inputs", "outputs"] as const) {
+        const baseIds = new Set(basePorts[side].map((port) => port.id));
+        const seenExtra = new Set<string>();
+        for (const port of node.data.extraPorts?.[side] ?? []) {
+          if (baseIds.has(port.id) || seenExtra.has(port.id)) {
+            ctx.addIssue({
+              code: "custom",
+              message: `Duplicate ${side === "inputs" ? "input" : "output"} port id "${port.id}" for ${node.type}`,
+              path: ["nodes"]
+            });
+          }
+          seenExtra.add(port.id);
+        }
+      }
     }
     for (const edge of graph.edges) {
       if (!ids.has(edge.source) || !ids.has(edge.target)) {
@@ -43,11 +86,22 @@ export const GraphSchema = z
       }
       const targetNode = graph.nodes.find((node) => node.id === edge.target);
       if (targetNode) {
-        const handles = NODE_DEFINITIONS[targetNode.type].inputs.map((port) => port.id);
+        const handles = getNodePorts(targetNode.type, targetNode.data.extraPorts).inputs.map((port) => port.id);
         if (edge.targetHandle && !handles.includes(edge.targetHandle)) {
           ctx.addIssue({
             code: "custom",
             message: `Unknown input "${edge.targetHandle}" for ${targetNode.type}`,
+            path: ["edges"]
+          });
+        }
+      }
+      const sourceNode = graph.nodes.find((node) => node.id === edge.source);
+      if (sourceNode && edge.sourceHandle) {
+        const handles = getNodePorts(sourceNode.type, sourceNode.data.extraPorts).outputs.map((port) => port.id);
+        if (!handles.includes(edge.sourceHandle)) {
+          ctx.addIssue({
+            code: "custom",
+            message: `Unknown output "${edge.sourceHandle}" for ${sourceNode.type}`,
             path: ["edges"]
           });
         }
@@ -58,12 +112,48 @@ export const GraphSchema = z
     }
   });
 
-export type NodePort = {
-  id: string;
-  label: string;
-  dataType: "text" | "image" | "video" | "audio";
-  multiple?: boolean;
-};
+function normalizeLegacyGraphInput(input: unknown): unknown {
+  try {
+    if (!input || typeof input !== "object" || Array.isArray(input)) return input;
+    const graph = input as { nodes?: unknown; edges?: unknown };
+    if (!Array.isArray(graph.nodes) || !Array.isArray(graph.edges)) return input;
+    const nodes = graph.nodes.filter(
+      (node): node is { id?: unknown; type?: unknown; data?: { extraPorts?: NodeExtraPorts } } =>
+        Boolean(node) && typeof node === "object" && !Array.isArray(node)
+    );
+    const byId = new Map<string, (typeof nodes)[number]>();
+    for (const node of nodes) {
+      if (typeof node.id === "string") byId.set(node.id, node);
+    }
+    const edges = graph.edges.map((rawEdge) => {
+      if (!rawEdge || typeof rawEdge !== "object" || Array.isArray(rawEdge)) return rawEdge;
+      const edge = rawEdge as { source?: unknown; target?: unknown; sourceHandle?: unknown; targetHandle?: unknown; [key: string]: unknown };
+      const source = typeof edge.source === "string" ? byId.get(edge.source) : undefined;
+      if (!source || typeof source.type !== "string" || !(source.type in NODE_DEFINITIONS)) return rawEdge;
+      const sourceType = source.type as WorkflowNodeType;
+      const outputs = getNodePorts(sourceType, source.data?.extraPorts).outputs;
+      if (!edge.sourceHandle || outputs.some((port) => port.id === edge.sourceHandle)) return rawEdge;
+      const target = typeof edge.target === "string" ? byId.get(edge.target) : undefined;
+      const targetInputs =
+        target && typeof target.type === "string" && target.type in NODE_DEFINITIONS
+          ? getNodePorts(target.type as WorkflowNodeType, target.data?.extraPorts).inputs
+          : [];
+      const targetPort = targetInputs.find((port) => port.id === edge.targetHandle);
+      const replacement = (targetPort && outputs.find((port) => port.dataType === targetPort.dataType)) || outputs[0];
+      if (!replacement) return rawEdge;
+      return { ...edge, sourceHandle: replacement.id };
+    });
+    return { ...graph, edges };
+  } catch {
+    // Let the schema report malformed values instead of throwing from preprocessing.
+    return input;
+  }
+}
+
+// Older built-in templates serialized a few source handles by the wrong type
+// (for example image-1 referenced "video"). The worker routes by target handle
+// and ignores sourceHandle, so normalize those legacy edges before validating.
+export const GraphSchema = z.preprocess(normalizeLegacyGraphInput, GraphBaseSchema);
 
 export const NODE_DEFINITIONS: Record<
   WorkflowNodeType,
@@ -170,6 +260,92 @@ export const NODE_DEFINITIONS: Record<
   }
 };
 
+export type PortSide = "inputs" | "outputs";
+
+export const NODE_DATA_TYPE_LABELS: Record<NodeDataType, string> = {
+  text: "文本",
+  image: "图片",
+  video: "视频",
+  audio: "音频"
+};
+
+const NODE_PORT_LABELS: Record<NodeDataType, string> = {
+  text: "Text",
+  image: "Image",
+  video: "Video",
+  audio: "Audio"
+};
+
+export function getNodePorts(nodeType: WorkflowNodeType, extraPorts?: NodeExtraPorts | null) {
+  const definition = NODE_DEFINITIONS[nodeType];
+  return {
+    inputs: [...definition.inputs, ...(extraPorts?.inputs ?? [])],
+    outputs: [...definition.outputs, ...(extraPorts?.outputs ?? [])]
+  };
+}
+
+export function canCustomizeNodeInputs(nodeType: WorkflowNodeType) {
+  return NODE_DEFINITIONS[nodeType].inputs.length > 0;
+}
+
+export function canCustomizeNodeOutputs(nodeType: WorkflowNodeType) {
+  return NODE_DEFINITIONS[nodeType].outputs.length > 0;
+}
+
+export function defaultExtraInputDataType(nodeType: WorkflowNodeType): NodeDataType {
+  if (nodeType === "imageGen" || nodeType === "video") return "image";
+  if (nodeType === "edit" || nodeType === "stitch") return "video";
+  if (nodeType === "camera" || nodeType === "extractFrame" || nodeType === "output") return "video";
+  return NODE_DEFINITIONS[nodeType].inputs[0]?.dataType ?? "text";
+}
+
+function nextExtraPortLabel(
+  nodeType: WorkflowNodeType,
+  side: PortSide,
+  dataType: NodeDataType,
+  extraPorts: NodeExtraPorts | null | undefined,
+  ignoreId?: string
+) {
+  const base = NODE_DEFINITIONS[nodeType][side];
+  const current = (extraPorts?.[side] ?? []).filter((port) => port.id !== ignoreId);
+  const used = new Set([...base, ...current].map((port) => port.label));
+  const root = base.find((port) => port.dataType === dataType)?.label ?? NODE_PORT_LABELS[dataType];
+  let index = 2;
+  while (used.has(`${root} ${index}`)) index += 1;
+  return `${root} ${index}`;
+}
+
+export function createExtraPort(
+  nodeType: WorkflowNodeType,
+  side: PortSide,
+  dataType: NodeDataType,
+  extraPorts?: NodeExtraPorts | null
+): NodePort {
+  const prefix = side === "inputs" ? "in-extra-" : "out-extra-";
+  const existingIds = new Set(getNodePorts(nodeType, extraPorts)[side].map((port) => port.id));
+  let index = 1;
+  while (existingIds.has(`${prefix}${index}`)) index += 1;
+  return {
+    id: `${prefix}${index}`,
+    label: nextExtraPortLabel(nodeType, side, dataType, extraPorts),
+    dataType
+  };
+}
+
+export function changeExtraPortDataType(
+  nodeType: WorkflowNodeType,
+  side: PortSide,
+  extraPorts: NodeExtraPorts | null | undefined,
+  portId: string,
+  dataType: NodeDataType
+): NodePort[] {
+  return (extraPorts?.[side] ?? []).map((port) =>
+    port.id === portId
+      ? { ...port, dataType, label: nextExtraPortLabel(nodeType, side, dataType, extraPorts, portId) }
+      : port
+  );
+}
+
 export type WorkflowTemplate =
   | "blank"
   | "text-to-video"
@@ -201,9 +377,9 @@ function node(
 function sourceHandleFor(source: string, sourceHandle?: string) {
   if (sourceHandle && sourceHandle !== "auto") return sourceHandle;
   if (source.startsWith("prompt")) return "text";
-  if (source.startsWith("imageInput") || source.startsWith("imageGen") || source.startsWith("extractFrame")) return "image";
-  if (source.startsWith("audioInput")) return "audio";
-  if (source.startsWith("videoInput")) return "video";
+  if (source.startsWith("imageInput") || source.startsWith("imageGen") || source.startsWith("extractFrame") || source.startsWith("image-")) return "image";
+  if (source.startsWith("audioInput") || source.startsWith("audio-")) return "audio";
+  if (source.startsWith("videoInput") || source.startsWith("video-")) return "video";
   return "video";
 }
 

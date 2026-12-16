@@ -16,6 +16,21 @@ export const NODE_TYPES = [
 ] as const;
 export type WorkflowNodeType = (typeof NODE_TYPES)[number];
 
+export const NODE_DATA_TYPES = ["text", "image", "video", "audio"] as const;
+export type NodeDataType = (typeof NODE_DATA_TYPES)[number];
+
+export type NodePort = {
+  id: string;
+  label: string;
+  dataType: NodeDataType;
+  multiple?: boolean;
+};
+
+export type NodeExtraPorts = {
+  inputs?: NodePort[];
+  outputs?: NodePort[];
+};
+
 export type WorkflowNode = {
   id: string;
   type: WorkflowNodeType;
@@ -23,6 +38,7 @@ export type WorkflowNode = {
   data: {
     label: string;
     config: Record<string, unknown>;
+    extraPorts?: NodeExtraPorts;
   };
 };
 

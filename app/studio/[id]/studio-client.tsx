@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import dagre from "@dagrejs/dagre";
 import {
@@ -15,6 +15,7 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useViewport,
   type Connection,
   type Edge,
   type EdgeChange,
@@ -26,13 +27,13 @@ import {
   Check,
   ChevronDown,
   Download,
+  Focus,
   LoaderCircle,
   PanelLeft,
   PanelRight,
   Play,
   Redo2,
   Save,
-  Settings2,
   Share2,
   Terminal,
   Undo2,
@@ -43,14 +44,15 @@ import {
 import { toast } from "sonner";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
-import { NODE_DEFINITIONS, executionPlan } from "@/lib/workflow";
+import { NODE_DEFINITIONS, executionPlan, getNodePorts } from "@/lib/workflow";
 import { NODE_DEFAULT_CONFIG } from "@/lib/node-defaults";
-import { modelSupportsImage, modelSupportsVideo, type ProviderPublic, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "@/lib/types";
+import { modelSupportsImage, modelSupportsVideo, type NodeExtraPorts, type ProviderPublic, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "@/lib/types";
+import { normalizeClip, type TimelineClipItem } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { NodePalette } from "@/components/studio/node-palette";
 import { NodeInspector } from "@/components/studio/node-inspector";
 import { RunConsole, type ActiveRun, type RunLog } from "@/components/studio/run-console";
-import { StudioFlowNode } from "@/components/studio/studio-node";
+import { StudioFlowNode, StudioNodeActionsContext } from "@/components/studio/studio-node";
 import { ShareDialog } from "@/components/studio/share-dialog";
 import type { StudioAsset, StudioNode, StudioNodeData } from "@/components/studio/types";
 
@@ -80,6 +82,97 @@ type WorkflowProp = {
 const DEFAULT_CONFIG = NODE_DEFAULT_CONFIG;
 const NODE_WIDTH = 248;
 const NODE_HEIGHT = 150;
+const FLOATING_PANEL_WIDTH = 400;
+const FLOATING_PANEL_MAX_HEIGHT = 720;
+
+type IncomingVideoSource = { edgeId: string; sourceId: string; label: string };
+
+function incomingVideoSources(nodeId: string, nodes: StudioNode[], edges: Edge[]): IncomingVideoSource[] {
+  const target = nodes.find((node) => node.id === nodeId);
+  if (!target) return [];
+  const handles = new Set(
+    getNodePorts(target.data.nodeType, target.data.extraPorts)
+      .inputs.filter((port) => port.dataType === "video")
+      .map((port) => port.id)
+  );
+  return edges.flatMap((edge) => {
+    if (edge.target !== nodeId || !edge.targetHandle || !handles.has(edge.targetHandle)) return [];
+    const source = nodes.find((node) => node.id === edge.source);
+    if (!source) return [];
+    const outputs = getNodePorts(source.data.nodeType, source.data.extraPorts).outputs;
+    if (!outputs.some((port) => port.dataType === "video")) return [];
+    return [{ edgeId: edge.id, sourceId: source.id, label: source.data.label || NODE_DEFINITIONS[source.data.nodeType].label }];
+  });
+}
+
+function estimateVideoDuration(
+  nodeId: string,
+  nodes: StudioNode[],
+  edges: Edge[],
+  assets: StudioAsset[],
+  stack = new Set<string>()
+): number {
+  if (stack.has(nodeId)) return 5;
+  const node = nodes.find((item) => item.id === nodeId);
+  if (!node) return 5;
+  const nextStack = new Set(stack);
+  nextStack.add(nodeId);
+  const config = node.data.config || {};
+
+  if (node.data.nodeType === "videoInput") {
+    const asset = assets.find((item) => item.id === String(config.assetId || ""));
+    const duration = Number(asset?.durationSeconds);
+    return Number.isFinite(duration) && duration > 0 ? duration : 5;
+  }
+  if (node.data.nodeType === "video") {
+    const duration = Number(config.duration);
+    return Number.isFinite(duration) && duration > 0 ? duration : 5;
+  }
+  if (node.data.nodeType === "camera") {
+    const upstream = incomingVideoSources(nodeId, nodes, edges);
+    if (upstream.length) {
+      const duration = estimateVideoDuration(upstream[0].sourceId, nodes, edges, assets, nextStack);
+      if (Number.isFinite(duration) && duration > 0) return duration;
+    }
+    const duration = Number(config.duration);
+    return Number.isFinite(duration) && duration > 0 ? duration : 5;
+  }
+  if (node.data.nodeType === "edit" || node.data.nodeType === "stitch") {
+    const upstream = incomingVideoSources(nodeId, nodes, edges);
+    const clips = Array.isArray(config.clips) ? config.clips : [];
+    let total = 0;
+    upstream.forEach((source, index) => {
+      const rawClip = clips[index];
+      const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
+      const sourceDuration = estimateVideoDuration(source.sourceId, nodes, edges, assets, nextStack);
+      total += normalizeClip({ key: source.edgeId, label: source.label, sourceDuration, config: clipConfig }).duration;
+    });
+    return total > 0 ? total : 5;
+  }
+  return 5;
+}
+
+function buildTimelineItemsForNode(node: StudioNode, nodes: StudioNode[], edges: Edge[], assets: StudioAsset[]): TimelineClipItem[] {
+  const sources = incomingVideoSources(node.id, nodes, edges);
+  const clips = Array.isArray(node.data.config.clips) ? node.data.config.clips : [];
+  return sources.map((source, index) => {
+    const sourceNode = nodes.find((item) => item.id === source.sourceId);
+    const rawClip = clips[index];
+    const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
+    let thumbnailUrl: string | null | undefined;
+    if (sourceNode?.data.nodeType === "videoInput") {
+      const asset = assets.find((item) => item.id === String(sourceNode.data.config.assetId || ""));
+      thumbnailUrl = asset?.thumbnailUrl ?? null;
+    }
+    return {
+      key: source.edgeId,
+      label: source.label,
+      sourceDuration: estimateVideoDuration(source.sourceId, nodes, edges, assets),
+      thumbnailUrl,
+      config: clipConfig
+    };
+  });
+}
 
 export function StudioClient(props: {
   workflow: WorkflowProp;
@@ -118,7 +211,13 @@ function StudioEditor({
         type: node.type,
         position: node.position,
         style: { width: NODE_WIDTH },
-        data: { label: node.data.label, config: node.data.config, nodeType: node.type, runStatus: "idle" }
+        data: {
+          label: node.data.label,
+          config: node.data.config,
+          extraPorts: node.data.extraPorts,
+          nodeType: node.type,
+          runStatus: "idle"
+        }
       })),
     [workflow.graph.nodes]
   );
@@ -134,7 +233,8 @@ function StudioEditor({
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [inspectorOpen, setInspectorOpen] = useState(false);
+  const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [assets, setAssets] = useState(initialAssets);
   const [activeRun, setActiveRun] = useState<ActiveRun | null>(null);
   const [runLogs, setRunLogs] = useState<RunLog[]>([]);
@@ -144,7 +244,12 @@ function StudioEditor({
   const [activeEditors, setActiveEditors] = useState<Array<{ id: string; username: string; name: string; cursor_node_id?: string | null }>>([]);
   const remoteVersionRef = useRef(workflow.version);
   const remoteWarningRef = useRef(false);
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow();
+  const viewport = useViewport();
+  const canvasRef = useRef<HTMLElement>(null);
+  const preFocusViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const selectedNodeIdRef = useRef<string | null>(null);
+  const focusedNodeIdRef = useRef<string | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const historyRef = useRef<{ nodes: StudioNode[]; edges: Edge[] }[]>([]);
   const futureRef = useRef<{ nodes: StudioNode[]; edges: Edge[] }[]>([]);
@@ -162,14 +267,33 @@ function StudioEditor({
   useEffect(() => { edgesRef.current = edges; }, [edges]);
   useEffect(() => { workflowNameRef.current = workflowName; }, [workflowName]);
   useEffect(() => { versionRef.current = version; }, [version]);
+  useEffect(() => { selectedNodeIdRef.current = selectedNodeId; }, [selectedNodeId]);
+  useEffect(() => { focusedNodeIdRef.current = focusedNodeId; }, [focusedNodeId]);
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+    const measure = () => setCanvasSize({ width: element.clientWidth, height: element.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const selectedNode = useMemo(
     () => nodes.find((node) => node.id === selectedNodeId) || null,
     [nodes, selectedNodeId]
   );
   const running = activeRun?.status === "queued" || activeRun?.status === "running";
-  const incomingVideoCount = selectedNodeId
-    ? edges.filter((edge) => edge.target === selectedNodeId && edge.targetHandle === "video").length
-    : 0;
+  const timelineClipsByNode = useMemo(() => {
+    const result: Record<string, TimelineClipItem[]> = {};
+    for (const node of nodes) {
+      if (node.data.nodeType === "edit" || node.data.nodeType === "stitch") {
+        result[node.id] = buildTimelineItemsForNode(node, nodes, edges, assets);
+      }
+    }
+    return result;
+  }, [assets, edges, nodes]);
+  const selectedTimelineClips = selectedNode ? timelineClipsByNode[selectedNode.id] ?? [] : [];
+  const incomingVideoCount = selectedTimelineClips.length;
 
   useEffect(() => {
     return () => eventSourceRef.current?.close();
@@ -198,8 +322,8 @@ function StudioEditor({
       if (!force && now - lastHistoryTime.current < 350) return;
       lastHistoryTime.current = now;
       historyRef.current.push({
-        nodes: structuredClone(nodes),
-        edges: structuredClone(edges)
+        nodes: structuredClone(nodesRef.current),
+        edges: structuredClone(edgesRef.current)
       });
       if (historyRef.current.length > 60) historyRef.current.shift();
       futureRef.current = [];
@@ -231,7 +355,7 @@ function StudioEditor({
         id: node.id,
         type: node.data.nodeType,
         position: { x: node.position.x, y: node.position.y },
-        data: { label: node.data.label, config: node.data.config }
+        data: { label: node.data.label, config: node.data.config, ...(node.data.extraPorts ? { extraPorts: node.data.extraPorts } : {}) }
       })) as WorkflowNode[],
       edges: edgesRef.current.map((edge) => ({
         id: edge.id,
@@ -367,7 +491,7 @@ function StudioEditor({
           {
             ...connection,
             id: `${connection.source}-${connection.target}-${connection.targetHandle}-${Date.now().toString(36)}`,
-            type: "smoothstep",
+            type: "default",
             animated: false,
             markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#626873" },
             style: { stroke: "#626873" }
@@ -450,11 +574,165 @@ function StudioEditor({
     markChanged();
   }
 
+  const updateNodeConfigById = useCallback(
+    (nodeId: string, patch: Record<string, unknown>, label?: string) => {
+      if (!canEdit) return;
+      pushHistory();
+      setNodes((current) =>
+        current.map((node) =>
+          node.id === nodeId
+            ? {
+                ...node,
+                data: {
+                  ...node.data,
+                  ...(label !== undefined ? { label } : {}),
+                  config: { ...node.data.config, ...patch }
+                }
+              }
+            : node
+        )
+      );
+      markChanged();
+    },
+    [canEdit, markChanged, pushHistory, setNodes]
+  );
+
+  function updateExtraPorts(next: NodeExtraPorts) {
+    if (!canEdit || !selectedNodeId) return;
+    const current = nodesRef.current.find((node) => node.id === selectedNodeId);
+    if (!current) return;
+    const previousPorts = getNodePorts(current.data.nodeType, current.data.extraPorts);
+    const nextPorts = getNodePorts(current.data.nodeType, next);
+    const invalidatedInputs = new Set(
+      previousPorts.inputs
+        .filter((port) => {
+          const nextPort = nextPorts.inputs.find((candidate) => candidate.id === port.id);
+          return !nextPort || nextPort.dataType !== port.dataType;
+        })
+        .map((port) => port.id)
+    );
+    const invalidatedOutputs = new Set(
+      previousPorts.outputs
+        .filter((port) => {
+          const nextPort = nextPorts.outputs.find((candidate) => candidate.id === port.id);
+          return !nextPort || nextPort.dataType !== port.dataType;
+        })
+        .map((port) => port.id)
+    );
+    pushHistory(true);
+    setNodes((currentNodes) =>
+      currentNodes.map((node) =>
+        node.id === selectedNodeId
+          ? { ...node, data: { ...node.data, extraPorts: { ...next, inputs: next.inputs ?? [], outputs: next.outputs ?? [] } } }
+          : node
+      )
+    );
+    if (invalidatedInputs.size || invalidatedOutputs.size) {
+      setEdges((currentEdges) =>
+        currentEdges.filter((edge) => {
+          if (edge.target === selectedNodeId && edge.targetHandle && invalidatedInputs.has(edge.targetHandle)) return false;
+          if (edge.source === selectedNodeId && edge.sourceHandle && invalidatedOutputs.has(edge.sourceHandle)) return false;
+          return true;
+        })
+      );
+    }
+    markChanged();
+  }
+
+  function reorderSelectedClips(fromIndex: number, toIndex: number) {
+    if (!canEdit || !selectedNodeId) return;
+    const node = nodesRef.current.find((item) => item.id === selectedNodeId);
+    if (!node) return;
+    const currentEdges = edgesRef.current;
+    const sources = incomingVideoSources(selectedNodeId, nodesRef.current, currentEdges);
+    const sourceIds = new Set(sources.map((source) => source.edgeId));
+    const videoEdges = currentEdges.filter((edge) => sourceIds.has(edge.id));
+    if (fromIndex === toIndex || fromIndex < 0 || toIndex < 0 || fromIndex >= videoEdges.length || toIndex >= videoEdges.length) return;
+    const reordered = [...videoEdges];
+    const [moved] = reordered.splice(fromIndex, 1);
+    reordered.splice(toIndex, 0, moved);
+    let cursor = 0;
+    const nextEdges = currentEdges.map((edge) => (sourceIds.has(edge.id) ? reordered[cursor++] : edge));
+    const oldClips = Array.isArray(node.data.config.clips) ? node.data.config.clips : [];
+    const reorderedClips = reordered.map((edge) => {
+      const oldIndex = videoEdges.findIndex((item) => item.id === edge.id);
+      return oldIndex >= 0 ? oldClips[oldIndex] ?? {} : {};
+    });
+    const nextClips = [...reorderedClips, ...oldClips.slice(videoEdges.length)];
+    pushHistory(true);
+    setEdges(nextEdges);
+    setNodes((current) =>
+      current.map((item) =>
+        item.id === selectedNodeId ? { ...item, data: { ...item.data, config: { ...item.data.config, clips: nextClips } } } : item
+      )
+    );
+    markChanged();
+  }
+
+  const exitFocus = useCallback(() => {
+    const previous = preFocusViewportRef.current;
+    preFocusViewportRef.current = null;
+    focusedNodeIdRef.current = null;
+    setFocusedNodeId(null);
+    if (previous) void setViewport(previous, { duration: 320 });
+  }, [setViewport]);
+
+  const enterFocus = useCallback(
+    (nodeId: string) => {
+      if (!selectedNodeIdRef.current || selectedNodeIdRef.current !== nodeId) {
+        setSelectedNodeId(nodeId);
+        selectedNodeIdRef.current = nodeId;
+      }
+      if (!focusedNodeIdRef.current) preFocusViewportRef.current = getViewport();
+      focusedNodeIdRef.current = nodeId;
+      setFocusedNodeId(nodeId);
+      setNodes((current) => current.map((node) => ({ ...node, selected: node.id === nodeId })));
+      window.setTimeout(() => {
+        void fitView({ nodes: [{ id: nodeId }], padding: 0.48, maxZoom: 1.48, minZoom: 0.8, duration: 420 });
+      }, 60);
+    },
+    [fitView, getViewport, setNodes]
+  );
+
+  const nodeActions = useMemo(
+    () => ({ updateConfig: updateNodeConfigById, enterFocus, timelineClipsByNode }),
+    [enterFocus, timelineClipsByNode, updateNodeConfigById]
+  );
+
+  const closeEditor = useCallback(() => {
+    if (focusedNodeIdRef.current) exitFocus();
+    selectedNodeIdRef.current = null;
+    setSelectedNodeId(null);
+    setNodes((current) => current.map((node) => (node.selected ? { ...node, selected: false } : node)));
+  }, [exitFocus, setNodes]);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target as HTMLElement;
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable) return;
+      if (focusedNodeIdRef.current) exitFocus();
+      else if (selectedNodeIdRef.current) closeEditor();
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [closeEditor, exitFocus]);
+
+  useEffect(() => {
+    if (!selectedNodeId) return;
+    if (nodes.some((node) => node.id === selectedNodeId)) return;
+    if (focusedNodeIdRef.current) exitFocus();
+    selectedNodeIdRef.current = null;
+    setSelectedNodeId(null);
+  }, [exitFocus, nodes, selectedNodeId]);
+
   function deleteSelectedNode() {
     if (!canEdit || !selectedNodeId) return;
+    if (focusedNodeIdRef.current) exitFocus();
     pushHistory(true);
     setNodes((current) => current.filter((node) => node.id !== selectedNodeId));
     setEdges((current) => current.filter((edge) => edge.source !== selectedNodeId && edge.target !== selectedNodeId));
+    selectedNodeIdRef.current = null;
     setSelectedNodeId(null);
     markChanged();
   }
@@ -464,14 +742,20 @@ function StudioEditor({
     const graph = new dagre.graphlib.Graph();
     graph.setDefaultEdgeLabel(() => ({}));
     graph.setGraph({ rankdir: "LR", nodesep: 55, ranksep: 105, marginx: 60, marginy: 60 });
-    nodes.forEach((node) => graph.setNode(node.id, { width: NODE_WIDTH, height: NODE_HEIGHT }));
+    nodes.forEach((node) => {
+      const width = node.measured?.width ?? NODE_WIDTH;
+      const height = node.measured?.height ?? NODE_HEIGHT;
+      graph.setNode(node.id, { width, height });
+    });
     edges.forEach((edge) => graph.setEdge(edge.source, edge.target));
     dagre.layout(graph);
     setNodes((current) =>
       current.map((node) => {
         const layout = graph.node(node.id);
+        const width = node.measured?.width ?? NODE_WIDTH;
+        const height = node.measured?.height ?? NODE_HEIGHT;
         return layout
-          ? { ...node, position: { x: layout.x - NODE_WIDTH / 2, y: layout.y - NODE_HEIGHT / 2 } }
+          ? { ...node, position: { x: layout.x - width / 2, y: layout.y - height / 2 } }
           : node;
       })
     );
@@ -538,7 +822,6 @@ function StudioEditor({
     if (invalid) {
       toast.error(`请完善「${invalid.data.label}」的模型服务与模型 ID`);
       setSelectedNodeId(invalid.id);
-      setInspectorOpen(true);
       return;
     }
     setStartingRun(true);
@@ -576,6 +859,47 @@ function StudioEditor({
       toast.error(error instanceof Error ? error.message : "取消失败");
     }
   }
+
+  const floatingPanelStyle = useMemo<CSSProperties | null>(() => {
+    if (!selectedNode) return null;
+    const width = canvasSize.width;
+    const height = canvasSize.height;
+    if (!width || !height) {
+      return { right: 16, top: 74, width: FLOATING_PANEL_WIDTH, height: FLOATING_PANEL_MAX_HEIGHT };
+    }
+    if (width < 760) {
+      return { left: 12, right: 12, bottom: 12, height: Math.min(640, Math.max(320, height - 24)) };
+    }
+    const margin = 16;
+    const gap = 18;
+    const panelWidth = Math.min(FLOATING_PANEL_WIDTH, Math.max(340, width - margin * 2));
+    const panelHeight = Math.min(FLOATING_PANEL_MAX_HEIGHT, Math.max(360, height - margin * 2));
+    const scale = viewport.zoom;
+    const nodeLeft = selectedNode.position.x * scale + viewport.x;
+    const nodeTop = selectedNode.position.y * scale + viewport.y;
+    const nodeWidth = (selectedNode.measured?.width ?? NODE_WIDTH) * scale;
+    const nodeHeight = (selectedNode.measured?.height ?? NODE_HEIGHT) * scale;
+    const nodeRight = nodeLeft + nodeWidth;
+    const nodeBottom = nodeTop + nodeHeight;
+    const rightFits = nodeRight + gap + panelWidth <= width - margin;
+    const leftFits = nodeLeft - gap - panelWidth >= margin;
+    let left = margin;
+    let top = margin;
+    if (rightFits || leftFits) {
+      left = rightFits ? nodeRight + gap : nodeLeft - gap - panelWidth;
+      top = Math.max(margin, Math.min(height - panelHeight - margin, nodeTop - 24));
+    } else if (nodeBottom + gap + panelHeight <= height - margin) {
+      left = Math.max(margin, Math.min(width - panelWidth - margin, nodeLeft + nodeWidth / 2 - panelWidth / 2));
+      top = nodeBottom + gap;
+    } else if (nodeTop - gap - panelHeight >= margin) {
+      left = Math.max(margin, Math.min(width - panelWidth - margin, nodeLeft + nodeWidth / 2 - panelWidth / 2));
+      top = nodeTop - gap - panelHeight;
+    } else {
+      left = width - panelWidth - margin;
+      top = Math.max(margin, Math.min(height - panelHeight - margin, nodeTop - 24));
+    }
+    return { left, top, width: panelWidth, height: panelHeight };
+  }, [canvasSize.height, canvasSize.width, selectedNode, viewport]);
 
   return (
     <div className="flex h-screen min-h-[560px] flex-col overflow-hidden bg-[#08090b]">
@@ -633,15 +957,6 @@ function StudioEditor({
             <Terminal className="size-3.5" /> 日志
           </Button>
         ) : null}
-        <Button
-          variant="ghost"
-          size="icon"
-          className="size-8 xl:hidden"
-          onClick={() => setInspectorOpen(true)}
-          title="节点设置"
-        >
-          <Settings2 className="size-4" />
-        </Button>
         <Button size="sm" className="min-w-[92px]" onClick={() => void startRun()} disabled={startingRun || running}>
           {startingRun || running ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5 fill-current" />}
           {running ? `${activeRun?.progress || 0}%` : startingRun ? "启动中" : "运行"}
@@ -653,7 +968,8 @@ function StudioEditor({
           <NodePalette onAdd={(type) => addNode(type)} />
         </aside>
 
-        <main className="relative min-w-0 flex-1">
+        <main ref={canvasRef} className={cn("relative min-w-0 flex-1", focusedNodeId && "studio-focus-mode")}>
+          <StudioNodeActionsContext.Provider value={nodeActions}>
           <ReactFlow
             nodes={nodes}
             edges={edges}
@@ -662,9 +978,17 @@ function StudioEditor({
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onNodeDragStart={() => pushHistory()}
+            onNodeDoubleClick={(_, node) => enterFocus(node.id)}
+            nodesDraggable={!focusedNodeId}
             onSelectionChange={({ nodes: selectedNodes }) => {
-              if (selectedNodes.length) setSelectedNodeId(selectedNodes[0].id);
-              else setSelectedNodeId(null);
+              if (selectedNodes.length) {
+                const nextId = selectedNodes[0].id;
+                if (focusedNodeIdRef.current && focusedNodeIdRef.current !== nextId) exitFocus();
+                setSelectedNodeId(nextId);
+              } else {
+                if (focusedNodeIdRef.current) exitFocus();
+                setSelectedNodeId(null);
+              }
             }}
             onDrop={(event) => {
               event.preventDefault();
@@ -685,7 +1009,7 @@ function StudioEditor({
             snapGrid={[10, 10]}
             deleteKeyCode={canEdit ? ["Backspace", "Delete"] : null}
             defaultEdgeOptions={{
-              type: "smoothstep",
+              type: "default",
               markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#626873" },
               style: { stroke: "#626873" }
             }}
@@ -704,6 +1028,15 @@ function StudioEditor({
               style={{ width: 120, height: 78 }}
             />
           </ReactFlow>
+          </StudioNodeActionsContext.Provider>
+
+          {focusedNodeId && selectedNode ? (
+            <div className="pointer-events-none absolute left-1/2 top-4 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[var(--accent)]/25 bg-[#0a0c0f]/88 px-3.5 py-2 text-[10px] font-medium text-[var(--accent)] shadow-[0_16px_50px_rgba(0,0,0,.45)] backdrop-blur-xl">
+              <Focus className="size-3.5" />
+              聚焦编辑 · {selectedNode.data.label}
+              <span className="ml-1 rounded-full border border-white/10 px-1.5 py-0.5 text-[8px] font-normal text-[var(--subtle)]">Esc 退出</span>
+            </div>
+          ) : null}
 
           <div className="pointer-events-none absolute left-4 top-4 z-10 hidden items-center gap-2 rounded-lg border border-white/[0.06] bg-[#0b0d10]/75 px-2.5 py-1.5 text-[9px] text-[var(--subtle)] backdrop-blur md:flex">
             <span className="size-1.5 rounded-full bg-[var(--success)]" />
@@ -735,38 +1068,38 @@ function StudioEditor({
             </div>
           ) : null}
 
-          {inspectorOpen ? (
-            <div className="absolute inset-0 z-50 flex justify-end xl:hidden">
-              <button className="flex-1 bg-black/55 backdrop-blur-sm" onClick={() => setInspectorOpen(false)} aria-label="关闭" />
-              <div className="w-[min(320px,88vw)] border-l border-white/[0.08] bg-[#0e1013] shadow-2xl">
-                <NodeInspector
-                  node={selectedNode}
-                  providers={providers}
-                  assets={assets}
-                  incomingVideoCount={incomingVideoCount}
-                  onChange={updateNode}
-                  onReplaceConfig={replaceNodeConfig}
-                  onDelete={deleteSelectedNode}
-                  onAssetAdded={(asset) => setAssets((current) => [asset, ...current])}
-                  onClose={() => setInspectorOpen(false)}
-                />
-              </div>
+          {selectedNode && floatingPanelStyle ? (
+            <div
+              className={cn(
+                "absolute z-40 flex overflow-hidden rounded-[22px] border bg-[#0e1013]/96 shadow-[0_28px_90px_rgba(0,0,0,.68)] backdrop-blur-2xl transition-[border-color,box-shadow] duration-300",
+                focusedNodeId === selectedNode.id
+                  ? "border-[var(--accent)]/30 shadow-[0_0_0_1px_rgba(198,255,74,.10),0_30px_100px_rgba(0,0,0,.74)]"
+                  : "border-white/[0.14]"
+              )}
+              style={floatingPanelStyle}
+              role="dialog"
+              aria-label={`${selectedNode.data.label} 节点编辑`}
+            >
+              <NodeInspector
+                node={selectedNode}
+                providers={providers}
+                assets={assets}
+                incomingVideoCount={incomingVideoCount}
+                onChange={updateNode}
+                onReplaceConfig={replaceNodeConfig}
+                onExtraPortsChange={canEdit ? updateExtraPorts : undefined}
+                onDelete={deleteSelectedNode}
+                onAssetAdded={(asset) => setAssets((current) => [asset, ...current])}
+                onClose={closeEditor}
+                focused={focusedNodeId === selectedNode.id}
+                onToggleFocus={() => (focusedNodeId === selectedNode.id ? exitFocus() : enterFocus(selectedNode.id))}
+                timelineClips={selectedTimelineClips}
+                onReorderClips={canEdit ? reorderSelectedClips : undefined}
+                editable={canEdit}
+              />
             </div>
           ) : null}
         </main>
-
-        <aside className="hidden w-[300px] shrink-0 border-l border-white/[0.065] xl:block">
-          <NodeInspector
-            node={selectedNode}
-            providers={providers}
-            assets={assets}
-            incomingVideoCount={incomingVideoCount}
-            onChange={updateNode}
-            onReplaceConfig={replaceNodeConfig}
-            onDelete={deleteSelectedNode}
-            onAssetAdded={(asset) => setAssets((current) => [asset, ...current])}
-          />
-        </aside>
 
         <RunConsole
           run={activeRun}
@@ -793,17 +1126,9 @@ function decorateEdge(edge: WorkflowEdge): Edge {
     sourceHandle: edge.sourceHandle,
     target: edge.target,
     targetHandle: edge.targetHandle,
-    type: "smoothstep",
+    type: "default",
     animated: false,
     markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: "#626873" },
     style: { stroke: "#626873" }
   };
 }
-
-
-
-
-
-
-
-

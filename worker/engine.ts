@@ -22,8 +22,8 @@ import {
 import { assertSafeOutboundUrl } from "../lib/providers/http";
 import { generateImage, generateVideo, getProvider } from "../lib/providers";
 import { ensureConfiguredStorage, type StorageSettings } from "../lib/storage";
-import type { AssetRecord, WorkflowGraph, WorkflowNode } from "../lib/types";
-import { GraphSchema, executionPlan } from "../lib/workflow";
+import type { AssetRecord, NodeDataType, WorkflowGraph, WorkflowNode } from "../lib/types";
+import { GraphSchema, executionPlan, getNodePorts } from "../lib/workflow";
 import { estimateGenerationTokens, mergeUsage, type TokenUsage } from "../lib/token-usage";
 
 const execFileAsync = promisify(execFile);
@@ -144,12 +144,17 @@ function renderPrompt(template: string, input: Record<string, unknown>) {
 
 function incomingValues(
   graph: WorkflowGraph,
-  nodeId: string,
-  handle: string,
+  node: WorkflowNode,
+  dataType: NodeDataType,
   outputs: Map<string, NodeValue>
 ) {
+  const handles = new Set(
+    getNodePorts(node.type, node.data.extraPorts)
+      .inputs.filter((port) => port.dataType === dataType)
+      .map((port) => port.id)
+  );
   return graph.edges
-    .filter((edge) => edge.target === nodeId && edge.targetHandle === handle)
+    .filter((edge) => edge.target === node.id && edge.targetHandle && handles.has(edge.targetHandle))
     .map((edge) => outputs.get(edge.source))
     .filter((value): value is NodeValue => Boolean(value));
 }
@@ -707,7 +712,7 @@ async function downloadRemoteAudio(run: RunRow, node: WorkflowNode, url: string)
 }
 
 async function loadAudioInput(run: RunRow, node: WorkflowNode, outputs: Map<string, NodeValue>) {
-  const direct = incomingValues({ nodes: [], edges: [] }, node.id, "audio", outputs);
+  const direct = incomingValues({ nodes: [], edges: [] }, node, "audio", outputs);
   if (direct.length) return direct[0].audio;
   const assetId = configString(node, "assetId");
   if (assetId) {
@@ -785,8 +790,8 @@ async function executeNode(
     const model = configString(node, "model");
     if (!providerId) throw new Error("图片生成节点尚未选择模型服务");
     if (!model) throw new Error("图片生成节点尚未填写模型 ID");
-    const promptValues = incomingValues(graph, node.id, "prompt", outputs);
-    const imageValues = incomingValues(graph, node.id, "image", outputs);
+    const promptValues = incomingValues(graph, node, "text", outputs);
+    const imageValues = incomingValues(graph, node, "image", outputs);
     const prompt = promptValues.map((value) => value.text).filter(Boolean).join("\n\n") || configString(node, "prompt");
     if (!prompt.trim()) throw new Error("图片生成需要提示词输入");
     const reference = imageValues.find((value) => value.image)?.image;
@@ -838,8 +843,8 @@ async function executeNode(
     const model = configString(node, "model");
     if (!providerId) throw new Error("视频生成节点尚未选择模型服务");
     if (!model) throw new Error("视频生成节点尚未填写模型 ID");
-    const promptValues = incomingValues(graph, node.id, "prompt", outputs);
-    const imageValues = incomingValues(graph, node.id, "image", outputs);
+    const promptValues = incomingValues(graph, node, "text", outputs);
+    const imageValues = incomingValues(graph, node, "image", outputs);
     const prompt = promptValues.map((value) => value.text).filter(Boolean).join("\n\n") || configString(node, "prompt");
     if (!prompt.trim()) throw new Error("视频生成需要提示词输入");
     const image = imageValues.find((value) => value.image)?.image;
@@ -897,8 +902,8 @@ async function executeNode(
   }
 
   if (node.type === "edit" || node.type === "stitch") {
-    const videos = incomingValues(graph, node.id, "video", outputs).flatMap((value) => value.videos || []);
-    let music = incomingValues(graph, node.id, "audio", outputs).find((value) => value.audio)?.audio;
+    const videos = incomingValues(graph, node, "video", outputs).flatMap((value) => value.videos || []);
+    let music = incomingValues(graph, node, "audio", outputs).find((value) => value.audio)?.audio;
     const musicAssetId = configString(node, "musicAssetId");
     if (!music && musicAssetId) {
       const asset = await readableAsset(musicAssetId, run);
@@ -910,7 +915,7 @@ async function executeNode(
   }
 
   if (node.type === "camera") {
-    const video = incomingValues(graph, node.id, "video", outputs)
+    const video = incomingValues(graph, node, "video", outputs)
       .flatMap((value) => value.videos || [])
       .at(0);
     if (!video) throw new Error("运镜设计节点缺少视频输入");
@@ -919,7 +924,7 @@ async function executeNode(
   }
 
   if (node.type === "extractFrame") {
-    const video = incomingValues(graph, node.id, "video", outputs)
+    const video = incomingValues(graph, node, "video", outputs)
       .flatMap((value) => value.videos || [])
       .at(0);
     if (!video) throw new Error("视频抽帧节点缺少视频输入");
@@ -947,11 +952,11 @@ async function executeNode(
   }
 
   if (node.type === "output") {
-    const videos = incomingValues(graph, node.id, "video", outputs).flatMap((value) => value.videos || []);
-    const images = incomingValues(graph, node.id, "image", outputs)
+    const videos = incomingValues(graph, node, "video", outputs).flatMap((value) => value.videos || []);
+    const images = incomingValues(graph, node, "image", outputs)
       .flatMap((value) => [...(value.imageList || []), ...(value.image ? [value.image] : [])])
       .filter((item, index, list) => list.findIndex((candidate) => candidate.assetId === item.assetId) === index);
-    const audios = incomingValues(graph, node.id, "audio", outputs)
+    const audios = incomingValues(graph, node, "audio", outputs)
       .flatMap((value) => [...(value.audioList || []), ...(value.audio ? [value.audio] : [])])
       .filter((item, index, list) => list.findIndex((candidate) => candidate.assetId === item.assetId) === index);
     if (!videos.length && !images.length && !audios.length) throw new Error("输出节点没有收到媒体结果");

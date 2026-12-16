@@ -1,6 +1,7 @@
 "use client";
 
-import { Handle, Position, type NodeProps } from "@xyflow/react";
+import { createContext, useContext, useEffect } from "react";
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import {
   AudioLines,
   Camera,
@@ -12,6 +13,7 @@ import {
   Image,
   ImagePlus,
   LoaderCircle,
+  Maximize2,
   ScanLine,
   Scissors,
   Timer,
@@ -19,8 +21,12 @@ import {
   Type,
   Workflow
 } from "lucide-react";
-import { NODE_DEFINITIONS } from "@/lib/workflow";
+import { NODE_DEFINITIONS, getNodePorts } from "@/lib/workflow";
+import type { NodeDataType } from "@/lib/types";
+import type { TimelineClipItem } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
+import { ClipTimeline } from "./clip-timeline";
+import { CameraPrevisStage } from "./camera-previs";
 import type { StudioNode } from "./types";
 const ICONS = {
   prompt: Type,
@@ -36,10 +42,35 @@ const ICONS = {
   output: Flag
 };
 
-export function StudioFlowNode({ data, selected }: NodeProps<StudioNode>) {
+const PORT_COLORS: Record<NodeDataType, string> = {
+  text: "#f4c95d",
+  image: "#56cfe1",
+  video: "#c6ff4a",
+  audio: "#7dd3fc"
+};
+
+export type StudioNodeActions = {
+  updateConfig: (nodeId: string, patch: Record<string, unknown>) => void;
+  enterFocus: (nodeId: string) => void;
+  timelineClipsByNode: Record<string, TimelineClipItem[]>;
+};
+
+export const StudioNodeActionsContext = createContext<StudioNodeActions | null>(null);
+
+export function StudioFlowNode({ id, data, selected }: NodeProps<StudioNode>) {
+  const actions = useContext(StudioNodeActionsContext);
+  const timelineClips = actions?.timelineClipsByNode[id] ?? [];
   const definition = NODE_DEFINITIONS[data.nodeType];
   const Icon = ICONS[data.nodeType] || Workflow;
   const config = data.config || {};
+  const { inputs: inputPorts, outputs: outputPorts } = getNodePorts(data.nodeType, data.extraPorts);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const portSignature = `${inputPorts.map((port) => `${port.id}:${port.dataType}`).join(",")}|${outputPorts.map((port) => `${port.id}:${port.dataType}`).join(",")}`;
+
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, portSignature, updateNodeInternals]);
+
   const summary =
     data.nodeType === "prompt"
       ? String(config.text || "点击右侧填写提示词")
@@ -119,64 +150,100 @@ export function StudioFlowNode({ data, selected }: NodeProps<StudioNode>) {
             <span className="size-1.5 rounded-full bg-white/20" />
           )}
         </span>
+        {actions?.enterFocus ? (
+          <button
+            type="button"
+            className={cn(
+              "nodrag grid size-5 shrink-0 place-items-center rounded-md text-[var(--subtle)] transition hover:bg-[var(--accent)]/[0.12] hover:text-[var(--accent)]",
+              selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+            )}
+            title="聚焦编辑（放大并居中节点）"
+            aria-label="聚焦编辑"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              actions.enterFocus(id);
+            }}
+          >
+            <Maximize2 className="size-3" />
+          </button>
+        ) : null}
       </div>
 
-      <div className="relative h-[96px] px-3.5 py-3">
+      <div className="flex min-h-[96px] flex-col justify-between gap-2 px-3.5 py-3">
         <p className="line-clamp-2 text-[11px] leading-[16px] text-[var(--muted-strong)]">{summary}</p>
         {data.nodeType === "video" && typeof config.duration !== "undefined" ? (
-          <div className="absolute bottom-3 left-3.5 flex items-center gap-2 text-[10px] text-[var(--muted)]">
+          <div className="flex items-center gap-2 text-[10px] text-[var(--muted)]">
             <span className="inline-flex items-center gap-1"><Timer className="size-2.5" /> {String(config.duration)}s</span>
             <span>·</span>
             <span>{String(config.aspectRatio || "16:9")}</span>
           </div>
         ) : null}
-        {data.nodeType === "prompt" && config.text ? (
-          <div className="absolute bottom-3 left-3.5 right-3.5 h-px bg-gradient-to-r from-white/[0.07] to-transparent" />
+        {data.nodeType === "edit" || data.nodeType === "stitch" ? (
+          timelineClips.length ? (
+            <div
+              className="nodrag nopan cursor-default"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <ClipTimeline clips={timelineClips} transition={String(config.transition || "cut")} compact />
+            </div>
+          ) : (
+            <div className="rounded-lg border border-dashed border-white/[0.08] px-2.5 py-2 text-[9px] leading-4 text-[var(--subtle)]">
+              连接视频输入后，在节点旁浮窗中修剪时间轴
+            </div>
+          )
+        ) : null}
+        {data.nodeType === "camera" ? (
+          <div
+            className="nodrag nopan cursor-default"
+            onPointerDown={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.stopPropagation()}
+            onClick={(event) => event.stopPropagation()}
+          >
+            <CameraPrevisStage
+              compact
+              config={config}
+              onChange={(patch) => actions?.updateConfig(id, patch)}
+            />
+          </div>
         ) : null}
       </div>
 
-      <div className="pointer-events-none absolute inset-y-0 left-0 w-full">
-        {definition.inputs.map((port, index) => (
-          <div
-            key={port.id}
-            className="absolute left-3 text-[9px] uppercase tracking-[0.08em] text-[var(--muted)]"
-            style={{ top: 62 + index * 21 }}
-          >
-            {port.label}
+      {inputPorts.length > 0 || outputPorts.length > 0 ? (
+        <div className="grid grid-cols-2 gap-x-2 border-t border-white/[0.055] pb-1.5 pt-1.5">
+          <div className="min-w-0">
+            {inputPorts.map((port) => (
+              <div key={port.id} className="relative flex h-[21px] min-w-0 items-center pl-3.5 pr-1">
+                <Handle
+                  type="target"
+                  position={Position.Left}
+                  id={port.id}
+                  style={{ background: PORT_COLORS[port.dataType], borderColor: "#171a20" }}
+                />
+                <span className="truncate text-[8px] font-medium uppercase tracking-[0.09em] text-[var(--muted)]" title={`${port.label} · ${port.dataType}`}>
+                  {port.label}
+                </span>
+              </div>
+            ))}
           </div>
-        ))}
-        {definition.outputs.map((port, index) => (
-          <div
-            key={port.id}
-            className="absolute right-3 text-[9px] uppercase tracking-[0.08em] text-[var(--muted)]"
-            style={{ top: 62 + index * 21 }}
-          >
-            {port.label}
+          <div className="min-w-0">
+            {outputPorts.map((port) => (
+              <div key={port.id} className="relative flex h-[21px] min-w-0 items-center justify-end pl-1 pr-3.5">
+                <span className="truncate text-right text-[8px] font-medium uppercase tracking-[0.09em] text-[var(--muted)]" title={`${port.label} · ${port.dataType}`}>
+                  {port.label}
+                </span>
+                <Handle
+                  type="source"
+                  position={Position.Right}
+                  id={port.id}
+                  style={{ background: PORT_COLORS[port.dataType], borderColor: "#171a20" }}
+                />
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-
-      {definition.inputs.map((port, index) => (
-        <Handle
-          key={port.id}
-          type="target"
-          position={Position.Left}
-          id={port.id}
-          style={{ top: 66 + index * 21, left: -5 }}
-        />
-      ))}
-      {definition.outputs.map((port, index) => (
-        <Handle
-          key={port.id}
-          type="source"
-          position={Position.Right}
-          id={port.id}
-          style={{ top: 66 + index * 21, right: -5 }}
-        />
-      ))}
+        </div>
+      ) : null}
     </div>
   );
 }
-
-
-

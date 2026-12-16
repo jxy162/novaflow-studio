@@ -13,24 +13,50 @@ import {
   Image,
   ImagePlus,
   LoaderCircle,
+  Maximize2,
+  Minimize2,
+  Plus,
   ScanLine,
   Scissors,
   Trash2,
   Type,
   UploadCloud,
+  Workflow,
   X
 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select, Textarea } from "@/components/ui/primitives";
-import { NODE_DEFINITIONS } from "@/lib/workflow";
+import {
+  MAX_EXTRA_INPUT_PORTS,
+  MAX_EXTRA_OUTPUT_PORTS,
+  NODE_DATA_TYPE_LABELS,
+  NODE_DEFINITIONS,
+  canCustomizeNodeInputs,
+  canCustomizeNodeOutputs,
+  changeExtraPortDataType,
+  createExtraPort,
+  defaultExtraInputDataType,
+  getNodePorts
+} from "@/lib/workflow";
 import { NODE_DEFAULT_CONFIG } from "@/lib/node-defaults";
 import { getProviderModels } from "@/lib/provider-presets";
-import { modelModeLabel, modelSupportsImage, modelSupportsVideo, type ProviderPublic, type ProviderModel } from "@/lib/types";
+import {
+  NODE_DATA_TYPES,
+  modelModeLabel,
+  modelSupportsImage,
+  modelSupportsVideo,
+  type NodeDataType,
+  type NodeExtraPorts,
+  type ProviderModel,
+  type ProviderPublic
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
+import type { TimelineClipItem } from "@/lib/timeline";
 import type { StudioAsset, StudioNode } from "./types";
 import { ImageSourceFields } from "./image-input-fields";
 import { CameraPrevisStage } from "./camera-previs";
+import { ClipTimeline } from "./clip-timeline";
 const ICONS = {
   prompt: Type,
   imageInput: ImagePlus,
@@ -54,7 +80,13 @@ export function NodeInspector({
   onReplaceConfig,
   onDelete,
   onAssetAdded,
-  onClose
+  onClose,
+  onExtraPortsChange,
+  focused = false,
+  onToggleFocus,
+  timelineClips,
+  onReorderClips,
+  editable = true
 }: {
   node: StudioNode | null;
   providers: ProviderPublic[];
@@ -65,6 +97,12 @@ export function NodeInspector({
   onDelete: () => void;
   onAssetAdded: (asset: StudioAsset) => void;
   onClose?: () => void;
+  onExtraPortsChange?: (next: NodeExtraPorts) => void;
+  focused?: boolean;
+  onToggleFocus?: () => void;
+  timelineClips?: TimelineClipItem[];
+  onReorderClips?: (fromIndex: number, toIndex: number) => void;
+  editable?: boolean;
 }) {
   if (!node) {
     return (
@@ -104,6 +142,22 @@ export function NodeInspector({
             <div className="truncate text-xs font-medium">{definition.label}</div>
             <div className="mt-0.5 text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)]">{node.id}</div>
           </div>
+          {onToggleFocus ? (
+            <button
+              onClick={onToggleFocus}
+              className={cn(
+                "flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[9px] font-medium whitespace-nowrap transition",
+                focused
+                  ? "bg-[var(--accent)]/[0.12] text-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
+                  : "text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white"
+              )}
+              title={focused ? "退出聚焦编辑" : "聚焦编辑（放大并居中节点）"}
+              aria-label={focused ? "退出聚焦编辑" : "聚焦编辑"}
+            >
+              {focused ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+              {focused ? "退出聚焦" : "聚焦编辑"}
+            </button>
+          ) : null}
           <button
             onClick={onDelete}
             className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
@@ -112,7 +166,7 @@ export function NodeInspector({
             <Trash2 className="size-3.5" />
           </button>
           {onClose ? (
-            <button onClick={onClose} className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white xl:hidden">
+            <button onClick={onClose} className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white" title="关闭节点编辑" aria-label="关闭节点编辑">
               <X className="size-4" />
             </button>
           ) : null}
@@ -123,6 +177,8 @@ export function NodeInspector({
         <Field label="节点名称">
           <Input value={node.data.label} onChange={(event) => onChange({}, event.target.value)} />
         </Field>
+
+        <PortEditor node={node} onChange={onExtraPortsChange} />
 
         {node.data.nodeType === "prompt" ? (
           <>
@@ -172,11 +228,29 @@ export function NodeInspector({
         ) : null}
 
         {node.data.nodeType === "edit" ? (
-          <TimelineFields mode="edit" config={config} assets={assets} clipCount={incomingVideoCount} onChange={onChange} />
+          <TimelineFields
+            mode="edit"
+            config={config}
+            assets={assets}
+            clipCount={incomingVideoCount}
+            timelineClips={timelineClips}
+            onReorderClips={onReorderClips}
+            editable={editable}
+            onChange={onChange}
+          />
         ) : null}
 
         {node.data.nodeType === "stitch" ? (
-          <TimelineFields mode="stitch" config={config} assets={assets} clipCount={incomingVideoCount} onChange={onChange} />
+          <TimelineFields
+            mode="stitch"
+            config={config}
+            assets={assets}
+            clipCount={incomingVideoCount}
+            timelineClips={timelineClips}
+            onReorderClips={onReorderClips}
+            editable={editable}
+            onChange={onChange}
+          />
         ) : null}
 
         {node.data.nodeType === "camera" ? (
@@ -217,6 +291,118 @@ export function NodeInspector({
           onChange={onReplaceConfig || ((next) => onChange(next))}
         />
       </div>
+    </div>
+  );
+}
+
+function PortEditor({
+  node,
+  onChange
+}: {
+  node: StudioNode;
+  onChange?: (next: NodeExtraPorts) => void;
+}) {
+  if (!onChange) return null;
+  const nodeType = node.data.nodeType;
+  const extraPorts = node.data.extraPorts;
+  const extraInputs = extraPorts?.inputs ?? [];
+  const extraOutputs = extraPorts?.outputs ?? [];
+  const ports = getNodePorts(nodeType, extraPorts);
+  const canAddInput = canCustomizeNodeInputs(nodeType) && extraInputs.length < MAX_EXTRA_INPUT_PORTS;
+  const canAddOutput = canCustomizeNodeOutputs(nodeType) && extraOutputs.length < MAX_EXTRA_OUTPUT_PORTS;
+
+  function addInput() {
+    const port = createExtraPort(nodeType, "inputs", defaultExtraInputDataType(nodeType), extraPorts);
+    onChange?.({ ...extraPorts, inputs: [...extraInputs, port] });
+  }
+
+  function addOutput() {
+    const dataType = NODE_DEFINITIONS[nodeType].outputs[0]?.dataType ?? "video";
+    const port = createExtraPort(nodeType, "outputs", dataType, extraPorts);
+    onChange?.({ ...extraPorts, outputs: [...extraOutputs, port] });
+  }
+
+  return (
+    <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[10px] font-medium text-[var(--muted-strong)]">
+          <Workflow className="size-3.5 text-[var(--accent)]" /> 端口配置
+        </div>
+        <span className="rounded-full border border-white/[0.07] px-2 py-0.5 text-[9px] text-[var(--muted)]">
+          输入 {ports.inputs.length} · 输出 {ports.outputs.length}
+        </span>
+      </div>
+      <p className="mt-1.5 text-[9px] leading-4 text-[var(--subtle)]">
+        基础端口保持固定；额外输入按数据类型参与节点执行，额外输出共享节点结果。
+      </p>
+
+      {extraInputs.length || canAddInput ? (
+        <div className="mt-3 space-y-1.5">
+          <div className="text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)]">额外输入</div>
+          {extraInputs.map((port) => (
+            <div key={port.id} className="flex items-center gap-2">
+              <Select
+                value={port.dataType}
+                onChange={(event) =>
+                  onChange({
+                    ...extraPorts,
+                    inputs: changeExtraPortDataType(nodeType, "inputs", extraPorts, port.id, event.target.value as NodeDataType)
+                  })
+                }
+                className="h-8 w-[76px] shrink-0 text-[10px]"
+                aria-label={`${port.label} 数据类型`}
+              >
+                {NODE_DATA_TYPES.map((type) => (
+                  <option key={type} value={type}>{NODE_DATA_TYPE_LABELS[type]}</option>
+                ))}
+              </Select>
+              <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--muted-strong)]">{port.label}</span>
+              <button
+                type="button"
+                onClick={() => onChange({ ...extraPorts, inputs: extraInputs.filter((item) => item.id !== port.id) })}
+                className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
+                title="移除输入端口"
+                aria-label={`移除输入端口 ${port.label}`}
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+          ))}
+          {canAddInput ? (
+            <Button type="button" size="sm" variant="subtle" className="h-7 w-full justify-center text-[10px]" onClick={addInput}>
+              <Plus className="size-3" /> 添加输入端口
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {extraOutputs.length || canAddOutput ? (
+        <div className="mt-3 space-y-1.5">
+          <div className="text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)]">额外输出</div>
+          {extraOutputs.map((port) => (
+            <div key={port.id} className="flex items-center gap-2 rounded-lg border border-white/[0.045] bg-black/10 px-2 py-1">
+              <span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[8px] uppercase tracking-[0.08em] text-[var(--muted)]">
+                {NODE_DATA_TYPE_LABELS[port.dataType]}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--muted-strong)]">{port.label}</span>
+              <button
+                type="button"
+                onClick={() => onChange({ ...extraPorts, outputs: extraOutputs.filter((item) => item.id !== port.id) })}
+                className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
+                title="移除输出端口"
+                aria-label={`移除输出端口 ${port.label}`}
+              >
+                <Trash2 className="size-3" />
+              </button>
+            </div>
+          ))}
+          {canAddOutput ? (
+            <Button type="button" size="sm" variant="subtle" className="h-7 w-full justify-center text-[10px]" onClick={addOutput}>
+              <Plus className="size-3" /> 添加输出端口
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -648,12 +834,18 @@ function TimelineFields({
   config,
   assets,
   clipCount = 0,
+  timelineClips,
+  onReorderClips,
+  editable = true,
   onChange
 }: {
   mode: "edit" | "stitch";
   config: Record<string, unknown>;
   assets: StudioAsset[];
   clipCount?: number;
+  timelineClips?: TimelineClipItem[];
+  onReorderClips?: (fromIndex: number, toIndex: number) => void;
+  editable?: boolean;
   onChange: (patch: Record<string, unknown>) => void;
 }) {
   const audioAssets = assets.filter((asset) => asset.kind === "audio");
@@ -802,44 +994,19 @@ function TimelineFields({
         </label>
       </div>
 
-      <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
-        <div className="mb-3 flex items-center justify-between">
-          <span className="text-[10px] font-medium text-[var(--muted-strong)]">逐片段剪辑</span>
-          <span className="text-[9px] text-[var(--subtle)]">{clipCount} 个视频输入</span>
-        </div>
-        {clipCount ? (
-          <div className="space-y-2">
-            {Array.from({ length: clipCount }, (_, index) => {
-              const clip = clips[index] || {};
-              return (
-                <div key={index} className="rounded-lg border border-white/[0.055] bg-black/15 p-2.5">
-                  <div className="mb-2 flex items-center justify-between text-[10px] text-[var(--muted-strong)]">
-                    <span>片段 {index + 1}</span>
-                    <label className="flex items-center gap-1.5 text-[9px] text-[var(--subtle)]">
-                      <input type="checkbox" checked={Boolean(clip.muted)} onChange={(event) => updateClip(index, { muted: event.target.checked })} className="accent-[var(--accent)]" /> 静音
-                    </label>
-                  </div>
-                  <div className="grid grid-cols-4 gap-2">
-                    <Field label="入点"><Input type="number" min={0} step={0.1} value={Number(clip.trimStart) || 0} onChange={(event) => updateClip(index, { trimStart: Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
-                    <Field label="出点"><Input type="number" min={0} step={0.1} value={clip.trimEnd === undefined ? "" : Number(clip.trimEnd)} onChange={(event) => updateClip(index, { trimEnd: event.target.value === "" ? undefined : Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
-                    <Field label="速度"><Input type="number" min={0.25} max={4} step={0.05} value={Number(clip.speed) || 1} onChange={(event) => updateClip(index, { speed: Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
-                    <Field label="音量"><Input type="number" min={0} max={4} step={0.05} value={clip.volume === undefined ? 1 : Number(clip.volume)} onChange={(event) => updateClip(index, { volume: Number(event.target.value) })} className="h-8 text-[10px]" /></Field>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="rounded-lg border border-dashed border-white/[0.07] px-3 py-4 text-center text-[10px] text-[var(--subtle)]">连接视频输入后，可在这里逐片段设置入点、出点、速度与音量。</div>
-        )}
-      </div>
+      <ClipTimeline
+        clips={timelineClips ?? []}
+        transition={String(config.transition || "cut")}
+        onChangeClip={editable ? updateClip : undefined}
+        onReorder={editable ? onReorderClips : undefined}
+      />
 
       <TimelineClipJson config={config} onChange={onChange} />
 
       <InfoBox>
         {mode === "stitch"
-          ? "按连线顺序拼接视频。可保留、混合或静音片段音轨，并叠加背景音乐；转场、编码和画布参数都可以手动调整。"
-          : "按连线顺序剪辑成片。每个输入片段可通过下方 JSON 单独设置入点、出点、速度、音量与转场。"}
+          ? "按时间轴顺序拼接视频。拖动片段边缘修剪入点/出点，拖动片段或使用排序按钮调整顺序；可保留、混合或静音片段音轨。"
+          : "拖动片段边缘修剪入点/出点，拖动片段或使用排序按钮调整播放顺序，并选中片段编辑速度、音量与静音。下方 JSON 仍可用于高级参数调整。"}
       </InfoBox>
     </>
   );
