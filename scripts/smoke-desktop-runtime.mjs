@@ -36,7 +36,7 @@ if (expectedArch && expectedArch !== "x64" && expectedArch !== "arm64") {
   throw new Error(`Unsupported --expected-arch value: ${expectedArch}`);
 }
 
-const runtime = resolvePath(runtimeArg || join(process.cwd(), "desktop/runtime"));
+let runtime = resolvePath(runtimeArg || join(process.cwd(), "desktop/runtime"));
 const platform = process.platform;
 const arch = expectedArch || process.arch;
 const isWindows = platform === "win32";
@@ -231,6 +231,9 @@ async function main() {
     fail(`Host architecture ${process.arch} does not match --expected-arch ${expectedArch}`);
   }
   assertRealDir(runtime, "runtime directory");
+  // Canonicalize before containment checks: symlinked parents such as macOS
+  // /var -> /private/var make require.resolve return a different prefix.
+  runtime = realpathSync(runtime);
   assertFile(join(runtime, "postgres-manager.bundle.cjs"), "postgres manager bundle");
   assertFile(join(runtime, "dist", "scripts", "migrate.js"), "migration bundle");
   assertFile(join(runtime, "dist", "worker", "index.js"), "worker bundle");
