@@ -3,6 +3,7 @@ import { z } from "zod";
 import { query } from "@/lib/db";
 import { assertWorkflowAccess } from "@/lib/api-auth";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
+import { withStorageMutationAccess } from "@/lib/storage-lock";
 
 export const runtime = "nodejs";
 
@@ -11,6 +12,7 @@ type Context = { params: Promise<{ id: string }> };
 export async function POST(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
+    return await withStorageMutationAccess(async () => {
     const user = await apiUser();
     const { id } = await context.params;
     const body = z
@@ -48,6 +50,7 @@ export async function POST(request: Request, context: Context) {
       run.rows[0].id
     ]);
     return NextResponse.json({ run: run.rows[0] }, { status: 201 });
+    });
   } catch (error) {
     return jsonError(error);
   }

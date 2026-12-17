@@ -3,14 +3,17 @@ import { query, withTransaction } from "./db";
 import { env } from "./env";
 import { HttpError } from "./http";
 import { getStorageSettings } from "./storage";
+import { acquireStorageMigrationLock } from "./storage-lock";
 import {
   cleanupStorageMigrationSources,
   copyStorageMigrationPlan,
   isSameStoragePath,
   isStoragePathInside,
   planDesktopStorageMigration,
+  resolveAssetStorageUpdates,
   rollbackStorageMigrationCopies,
   StorageMigrationError,
+  type AssetStorageRootRow,
   type DesktopStorageTargets,
   type StorageMigrationPlan
 } from "./storage-migration";
@@ -88,32 +91,6 @@ export async function getDesktopStorageOverview(): Promise<DesktopStorageOvervie
   };
 }
 
-function computeAssetUpdates(
-  rows: Array<{ id: string; storage_root: string | null }>,
-  plan: StorageMigrationPlan,
-  legacyRoot: string
-): Array<{ id: string; storageRoot: string }> {
-  const updates: Array<{ id: string; storageRoot: string }> = [];
-  for (const row of rows) {
-    const oldRoot = row.storage_root ?? legacyRoot;
-    let newRoot: string | null = null;
-    if (plan.assetChanged && isSameStoragePath(oldRoot, plan.previous.mediaRoot)) {
-      newRoot = plan.next.mediaRoot;
-    } else if (plan.assetChanged && isSameStoragePath(oldRoot, plan.previous.generatedDir)) {
-      newRoot = plan.next.generatedDir;
-    } else if (!plan.assetChanged) {
-      newRoot = oldRoot;
-    } else {
-      throw new StorageMigrationError(
-        409,
-        `检测到来自其他历史存储位置（${oldRoot}）的资产，无法自动迁移；请先将该目录文件迁回当前存储位置，或恢复原来的存储设置后重试。`
-      );
-    }
-    if (!isSameStoragePath(oldRoot, newRoot)) updates.push({ id: row.id, storageRoot: newRoot });
-  }
-  return updates;
-}
-
 function computeWorkflowUpdates(
   rows: Array<{ id: string; file_path: string | null }>,
   plan: StorageMigrationPlan
@@ -137,90 +114,100 @@ function computeWorkflowUpdates(
  */
 export async function migrateDesktopStorage(targets: DesktopStorageTargets): Promise<DesktopStorageMigrationResult> {
   assertDesktopStorageAvailable();
-  const current = await getStorageSettings(true);
-  let plan: StorageMigrationPlan;
+  const lock = await acquireStorageMigrationLock();
   try {
-    plan = planDesktopStorageMigration(current, targets);
-  } catch (error) {
-    throw migrationHttpError(error, "无法创建迁移计划");
-  }
-
-  const activeRuns = await query<{ count: number }>(
-    "SELECT count(*)::int AS count FROM runs WHERE status IN ('queued','running')"
-  );
-  const activeCount = Number(activeRuns.rows[0]?.count || 0);
-  if (activeCount > 0) {
-    throw new HttpError(409, `还有 ${activeCount} 个正在运行或排队的任务，请等待任务结束后再迁移保存位置`);
-  }
-
-  const assetRows = await query<{ id: string; storage_root: string | null }>(
-    "SELECT id, storage_root FROM assets"
-  );
-  const workflowRows = await query<{ id: string; file_path: string | null }>(
-    "SELECT id, file_path FROM workflows WHERE file_path IS NOT NULL"
-  );
-  let assetUpdates: Array<{ id: string; storageRoot: string }>;
-  let workflowUpdates: Array<{ id: string; filePath: string }>;
-  try {
-    assetUpdates = computeAssetUpdates(assetRows.rows, plan, resolve(env().STORAGE_DIR));
-    workflowUpdates = computeWorkflowUpdates(workflowRows.rows, plan);
-  } catch (error) {
-    throw migrationHttpError(error, "无法迁移现有记录");
-  }
-
-  let copied;
-  try {
-    copied = await copyStorageMigrationPlan(plan);
-  } catch (error) {
-    throw migrationHttpError(error, "文件迁移失败，原有文件未改动");
-  }
-
-  try {
-    await withTransaction(async (client) => {
-      for (const update of assetUpdates) {
-        await client.query("UPDATE assets SET storage_root = $2 WHERE id = $1", [update.id, update.storageRoot]);
-      }
-      for (const update of workflowUpdates) {
-        await client.query("UPDATE workflows SET file_path = $2 WHERE id = $1", [update.id, update.filePath]);
-      }
-      await client.query(
-        `INSERT INTO app_settings (key, value, updated_at)
-         VALUES ($1, $2::jsonb, now())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
-        [
-          "storage",
-          JSON.stringify({
-            mediaRoot: plan.next.mediaRoot,
-            workflowDir: plan.next.workflowDir,
-            generatedDir: plan.next.generatedDir
-          })
-        ]
-      );
-    });
-  } catch (error) {
-    await rollbackStorageMigrationCopies(copied).catch(() => undefined);
-    throw migrationHttpError(error, "写入新存储设置失败，已回滚文件迁移");
-  }
-
-  const cleanup = await cleanupStorageMigrationSources(plan, copied);
-  return {
-    overview: await getDesktopStorageOverview(),
-    migration: {
-      from: {
-        assetRoot: plan.previous.mediaRoot,
-        generatedDir: plan.previous.generatedDir,
-        workflowDir: plan.previous.workflowDir
-      },
-      to: {
-        assetRoot: plan.next.mediaRoot,
-        generatedDir: plan.next.generatedDir,
-        workflowDir: plan.next.workflowDir
-      },
-      filesMoved: copied.files.length,
-      bytesMoved: copied.bytesCopied,
-      assetRecordsUpdated: assetUpdates.length,
-      workflowSnapshotsUpdated: workflowUpdates.length,
-      warnings: cleanup.warnings
+    const current = await getStorageSettings(true);
+    let plan: StorageMigrationPlan;
+    try {
+      plan = planDesktopStorageMigration(current, targets);
+    } catch (error) {
+      throw migrationHttpError(error, "无法创建迁移计划");
     }
-  };
+
+    const activeRuns = await query<{ count: number }>(
+      "SELECT count(*)::int AS count FROM runs WHERE status IN ('queued','running')"
+    );
+    const activeCount = Number(activeRuns.rows[0]?.count || 0);
+    if (activeCount > 0) {
+      throw new HttpError(409, `还有 ${activeCount} 个正在运行或排队的任务，请等待任务结束后再迁移保存位置`);
+    }
+
+    const assetRows = await query<AssetStorageRootRow>(
+      "SELECT id, storage_root, storage_path, thumbnail_path FROM assets"
+    );
+    const workflowRows = await query<{ id: string; file_path: string | null }>(
+      "SELECT id, file_path FROM workflows WHERE file_path IS NOT NULL"
+    );
+    let assetUpdates: Array<{ id: string; storageRoot: string }>;
+    let workflowUpdates: Array<{ id: string; filePath: string }>;
+    try {
+      assetUpdates = resolveAssetStorageUpdates(assetRows.rows, plan, resolve(env().STORAGE_DIR));
+      workflowUpdates = computeWorkflowUpdates(workflowRows.rows, plan);
+    } catch (error) {
+      throw migrationHttpError(error, "无法迁移现有记录");
+    }
+
+    let copied: Awaited<ReturnType<typeof copyStorageMigrationPlan>>;
+    try {
+      copied = await copyStorageMigrationPlan(plan);
+    } catch (error) {
+      throw migrationHttpError(error, "文件迁移失败，原有文件未改动");
+    }
+
+    try {
+      await withTransaction(async (client) => {
+        for (const update of assetUpdates) {
+          await client.query("UPDATE assets SET storage_root = $2 WHERE id = $1", [update.id, update.storageRoot]);
+        }
+        for (const update of workflowUpdates) {
+          await client.query("UPDATE workflows SET file_path = $2 WHERE id = $1", [update.id, update.filePath]);
+        }
+        await client.query(
+          `INSERT INTO app_settings (key, value, updated_at)
+           VALUES ($1, $2::jsonb, now())
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()`,
+          [
+            "storage",
+            JSON.stringify({
+              mediaRoot: plan.next.mediaRoot,
+              workflowDir: plan.next.workflowDir,
+              generatedDir: plan.next.generatedDir
+            })
+          ]
+        );
+      });
+    } catch (error) {
+      const rollback = await rollbackStorageMigrationCopies(copied).catch((rollbackError) => ({
+        warnings: [String(rollbackError)]
+      }));
+      const prefix = rollback.warnings.length
+        ? `写入新存储设置失败，文件回滚未完整完成（${rollback.warnings.join("；")}）`
+        : "写入新存储设置失败，已回滚文件迁移";
+      throw migrationHttpError(error, prefix);
+    }
+
+    const cleanup = await cleanupStorageMigrationSources(plan, copied);
+    return {
+      overview: await getDesktopStorageOverview(),
+      migration: {
+        from: {
+          assetRoot: plan.previous.mediaRoot,
+          generatedDir: plan.previous.generatedDir,
+          workflowDir: plan.previous.workflowDir
+        },
+        to: {
+          assetRoot: plan.next.mediaRoot,
+          generatedDir: plan.next.generatedDir,
+          workflowDir: plan.next.workflowDir
+        },
+        filesMoved: copied.files.length,
+        bytesMoved: copied.bytesCopied,
+        assetRecordsUpdated: assetUpdates.length,
+        workflowSnapshotsUpdated: workflowUpdates.length,
+        warnings: cleanup.warnings
+      }
+    };
+  } finally {
+    await lock.release().catch(() => undefined);
+  }
 }

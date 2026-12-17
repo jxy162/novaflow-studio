@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireAdminUser } from "@/lib/api-auth";
-import { assertMutationOrigin, jsonError } from "@/lib/http";
+import { env } from "@/lib/env";
+import { assertMutationOrigin, HttpError, jsonError } from "@/lib/http";
 import { getStorageSettings, saveStorageSettings } from "@/lib/storage";
 
 export const runtime = "nodejs";
@@ -20,6 +21,9 @@ export async function PATCH(request: Request) {
   try {
     assertMutationOrigin(request);
     await requireAdminUser();
+    if (env().NOVAFLOW_DESKTOP) {
+      throw new HttpError(409, "桌面版请通过「本地存储」页面修改保存位置并迁移现有文件");
+    }
     const body = z
       .object({
         mediaRoot: z.string().trim().max(1000).optional(),

@@ -14,6 +14,7 @@ import {
   safeStoragePath
 } from "@/lib/media";
 import { ensureConfiguredStorage } from "@/lib/storage";
+import { withStorageMutationAccess } from "@/lib/storage-lock";
 
 export const runtime = "nodejs";
 
@@ -22,6 +23,7 @@ export async function POST(request: Request) {
   let root: string | null = null;
   try {
     assertMutationOrigin(request);
+    return await withStorageMutationAccess(async () => {
     const user = await apiUser();
     const form = await request.formData();
     const value = form.get("file");
@@ -94,6 +96,7 @@ export async function POST(request: Request) {
     });
     relativePath = null;
     return NextResponse.json({ asset: serializeAsset(asset) }, { status: 201 });
+    });
   } catch (error) {
     if (relativePath) await unlink(safeStoragePath(relativePath, root)).catch(() => undefined);
     return jsonError(error);

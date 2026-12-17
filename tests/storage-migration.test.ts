@@ -1,13 +1,14 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { StorageSettings } from "@/lib/storage";
 import {
   cleanupStorageMigrationSources,
   copyStorageMigrationPlan,
   planDesktopStorageMigration,
+  resolveAssetStorageUpdates,
   rollbackStorageMigrationCopies,
   StorageMigrationError
 } from "@/lib/storage-migration";
@@ -230,5 +231,163 @@ describe("desktop storage migration file safety", () => {
     expect(() =>
       planDesktopStorageMigration(equal, { assetRoot: join(root, "other-assets"), workflowDir: equal.workflowDir })
     ).toThrow(StorageMigrationError);
+  });
+});
+
+describe("desktop storage migration old-layout safeguards", () => {
+  it("rejects migrating when the existing workflow directory overlaps asset directories", async () => {
+    const root = await tempRoot();
+    const media = join(root, "library");
+    const workflowAtMediaRoot = settingsFor(media, join(media, "generated"), media);
+    expect(() =>
+      planDesktopStorageMigration(workflowAtMediaRoot, {
+        assetRoot: media,
+        workflowDir: join(root, "new-workflows")
+      })
+    ).toThrow(/存在包含关系/);
+    const workflowInsideUploads = settingsFor(media, join(media, "generated"), join(media, "uploads", "workflows"));
+    expect(() =>
+      planDesktopStorageMigration(workflowInsideUploads, {
+        assetRoot: join(root, "new-assets"),
+        workflowDir: workflowInsideUploads.workflowDir
+      })
+    ).toThrow(/存在包含关系/);
+    const workflowParent = settingsFor(media, join(media, "generated"), root);
+    expect(() =>
+      planDesktopStorageMigration(workflowParent, {
+        assetRoot: media,
+        workflowDir: join(root, "new-workflows")
+      })
+    ).toThrow(/存在包含关系/);
+  });
+});
+
+describe("desktop storage rollback and cleanup safeguards", () => {
+  it("preserves external files and all sources when a copy fails after another process writes into the target", async () => {
+    const root = await tempRoot();
+    const current = settingsFor(join(root, "old-media"));
+    const newRoot = join(root, "new-assets");
+    await populate(current.mediaRoot);
+    await mkdir(newRoot, { recursive: true });
+    const plan = planDesktopStorageMigration(current, { assetRoot: newRoot, workflowDir: current.workflowDir });
+    const externalFile = join(newRoot, "external.txt");
+    await expect(
+      copyStorageMigrationPlan(plan, {
+        onBeforeCopyFile: (_file, index) => {
+          if (index === 1) writeFileSync(externalFile, "external");
+          if (index === 2) throw new Error("simulated failure after external write");
+        }
+      })
+    ).rejects.toThrow("simulated failure after external write");
+    expect(await readFile(externalFile, "utf8")).toBe("external");
+    expect(existsSync(join(newRoot, "uploads", "clip.txt"))).toBe(false);
+    expect(existsSync(join(newRoot, "thumbnails", "thumb.txt"))).toBe(false);
+    expect(await readFile(join(current.mediaRoot, "uploads", "clip.txt"), "utf8")).toBe("uploaded-bytes");
+    expect(await readFile(join(current.workflowDir, "My Flow-abc.json"), "utf8")).toContain("novaflow-workflow");
+  });
+
+  it("does not delete a destination file that appears before exclusive create", async () => {
+    const root = await tempRoot();
+    const current = settingsFor(join(root, "old-media"));
+    const newRoot = join(root, "new-assets");
+    await populate(current.mediaRoot);
+    const plan = planDesktopStorageMigration(current, { assetRoot: newRoot, workflowDir: current.workflowDir });
+    let blockedDestination = "";
+    await expect(
+      copyStorageMigrationPlan(plan, {
+        onBeforeCopyFile: (file, index) => {
+          if (index !== 0) return;
+          mkdirSync(dirname(file.destination), { recursive: true });
+          writeFileSync(file.destination, "external-content");
+          blockedDestination = file.destination;
+        }
+      })
+    ).rejects.toThrow();
+    expect(blockedDestination).not.toBe("");
+    expect(await readFile(blockedDestination, "utf8")).toBe("external-content");
+    expect(await readFile(join(current.mediaRoot, "uploads", "clip.txt"), "utf8")).toBe("uploaded-bytes");
+  });
+
+  it("keeps a changed source file and reports a warning instead of deleting newer data", async () => {
+    const root = await tempRoot();
+    const current = settingsFor(join(root, "old-media"));
+    const newRoot = join(root, "new-assets");
+    await populate(current.mediaRoot);
+    const plan = planDesktopStorageMigration(current, { assetRoot: newRoot, workflowDir: current.workflowDir });
+    const copied = await copyStorageMigrationPlan(plan);
+    const sourceFile = join(current.mediaRoot, "uploads", "clip.txt");
+    await writeFile(sourceFile, "changed-after-copy-longer", "utf8");
+    const cleanup = await cleanupStorageMigrationSources(plan, copied);
+    expect(cleanup.warnings.some((warning) => warning.includes("源文件在迁移期间发生变化"))).toBe(true);
+    expect(await readFile(sourceFile, "utf8")).toBe("changed-after-copy-longer");
+    expect(await readFile(join(newRoot, "uploads", "clip.txt"), "utf8")).toBe("uploaded-bytes");
+    expect(existsSync(join(current.mediaRoot, "thumbnails", "thumb.txt"))).toBe(false);
+  });
+});
+
+describe("legacy and custom asset storage-root resolution", () => {
+  it("maps legacy uploads and default-layout generated assets to the new asset root", async () => {
+    const root = await tempRoot();
+    const media = join(root, "media");
+    const newRoot = join(root, "new-assets");
+    const current = settingsFor(media);
+    const plan = planDesktopStorageMigration(current, { assetRoot: newRoot, workflowDir: current.workflowDir });
+    const updates = resolveAssetStorageUpdates(
+      [
+        { id: "legacy-upload", storage_root: null, storage_path: "uploads/a.png", thumbnail_path: "thumbnails/a.webp" },
+        {
+          id: "legacy-generated",
+          storage_root: null,
+          storage_path: "generated/videos/a.mp4",
+          thumbnail_path: "generated/thumbnails/a.jpg"
+        },
+        { id: "current-generated", storage_root: current.generatedDir, storage_path: "videos/b.mp4", thumbnail_path: null }
+      ],
+      plan,
+      media
+    );
+    expect(updates).toEqual([
+      { id: "legacy-upload", storageRoot: newRoot },
+      { id: "legacy-generated", storageRoot: newRoot },
+      { id: "current-generated", storageRoot: plan.next.generatedDir }
+    ]);
+  });
+
+  it("rejects uncovered legacy files instead of pointing them at missing paths", async () => {
+    const root = await tempRoot();
+    const media = join(root, "media");
+    const customGenerated = join(root, "renders");
+    const custom = settingsFor(media, customGenerated);
+    const plan = planDesktopStorageMigration(custom, {
+      assetRoot: join(root, "new-assets"),
+      workflowDir: custom.workflowDir
+    });
+    expect(() =>
+      resolveAssetStorageUpdates(
+        [{ id: "legacy-generated", storage_root: null, storage_path: "generated/videos/a.mp4", thumbnail_path: null }],
+        plan,
+        media
+      )
+    ).toThrow(/无法覆盖的位置/);
+
+    const defaultLayout = settingsFor(media);
+    const defaultPlan = planDesktopStorageMigration(defaultLayout, {
+      assetRoot: join(root, "new-assets"),
+      workflowDir: defaultLayout.workflowDir
+    });
+    expect(() =>
+      resolveAssetStorageUpdates(
+        [{ id: "legacy-other", storage_root: null, storage_path: "unexpected/file.bin", thumbnail_path: null }],
+        defaultPlan,
+        media
+      )
+    ).toThrow(/无法覆盖的位置/);
+    expect(() =>
+      resolveAssetStorageUpdates(
+        [{ id: "legacy-other-root", storage_root: null, storage_path: "uploads/a.png", thumbnail_path: null }],
+        defaultPlan,
+        join(root, "old-default-storage")
+      )
+    ).toThrow(/其他历史存储位置/);
   });
 });

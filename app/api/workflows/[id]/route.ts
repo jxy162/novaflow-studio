@@ -4,6 +4,7 @@ import { z } from "zod";
 import { query } from "@/lib/db";
 import { assertWorkflowAccess } from "@/lib/api-auth";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
+import { withStorageMutationAccess } from "@/lib/storage-lock";
 import { GraphSchema } from "@/lib/workflow";
 import { writeWorkflowSnapshot } from "@/lib/workflow-files";
 
@@ -26,6 +27,7 @@ export async function GET(_request: Request, context: Context) {
 export async function PATCH(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
+    return await withStorageMutationAccess(async () => {
     const user = await apiUser();
     const { id } = await context.params;
     const access = await assertWorkflowAccess(id, user, { write: true });
@@ -72,6 +74,7 @@ export async function PATCH(request: Request, context: Context) {
     });
     if (filePath) await query("UPDATE workflows SET file_path = $2 WHERE id = $1", [id, filePath]).catch(() => undefined);
     return NextResponse.json({ workflow });
+    });
   } catch (error) {
     return jsonError(error);
   }
@@ -80,6 +83,7 @@ export async function PATCH(request: Request, context: Context) {
 export async function DELETE(request: Request, context: Context) {
   try {
     assertMutationOrigin(request);
+    return await withStorageMutationAccess(async () => {
     const user = await apiUser();
     const { id } = await context.params;
     const access = await assertWorkflowAccess(id, user, { write: true });
@@ -90,6 +94,7 @@ export async function DELETE(request: Request, context: Context) {
     await query("DELETE FROM workflows WHERE id = $1", [id]);
     if (file.rows[0]?.file_path) await unlink(file.rows[0].file_path).catch(() => undefined);
     return NextResponse.json({ ok: true });
+    });
   } catch (error) {
     return jsonError(error);
   }

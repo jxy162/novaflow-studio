@@ -1,7 +1,8 @@
-﻿import { NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 import { z } from "zod";
 import { query } from "@/lib/db";
 import { apiUser, assertMutationOrigin, HttpError, jsonError } from "@/lib/http";
+import { withStorageMutationAccess } from "@/lib/storage-lock";
 import { createWorkflowGraph, type WorkflowTemplate } from "@/lib/workflow";
 import { writeWorkflowSnapshot } from "@/lib/workflow-files";
 
@@ -33,6 +34,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     assertMutationOrigin(request);
+    return await withStorageMutationAccess(async () => {
     const user = await apiUser();
     const body = z
       .object({
@@ -68,6 +70,7 @@ export async function POST(request: Request) {
     });
     if (filePath) await query("UPDATE workflows SET file_path = $2 WHERE id = $1", [workflow.id, filePath]).catch(() => undefined);
     return NextResponse.json({ workflow }, { status: 201 });
+    });
   } catch (error) {
     return jsonError(error);
   }

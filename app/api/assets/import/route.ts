@@ -9,6 +9,7 @@ import { extensionFor, safeStoragePath } from "@/lib/media";
 import { assertSafeOutboundUrl } from "@/lib/providers/http";
 import { parseImageDataUrl } from "@/lib/image-import";
 import { ensureConfiguredStorage } from "@/lib/storage";
+import { withStorageMutationAccess } from "@/lib/storage-lock";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ export async function POST(request: Request) {
   let root: string | null = null;
   try {
     assertMutationOrigin(request);
+    return await withStorageMutationAccess(async () => {
     const user = await apiUser();
     const body = (await request.json()) as { url?: unknown; dataUrl?: unknown };
     const url = typeof body.url === "string" ? body.url.trim() : "";
@@ -93,6 +95,7 @@ export async function POST(request: Request) {
     relativePath = null;
     thumbnailPath = null;
     return NextResponse.json({ asset: serializeAsset(asset) }, { status: 201 });
+    });
   } catch (error) {
     if (relativePath) await unlink(safeStoragePath(relativePath, root)).catch(() => undefined);
     if (thumbnailPath) await unlink(safeStoragePath(thumbnailPath, root)).catch(() => undefined);

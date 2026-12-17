@@ -5,7 +5,6 @@ import {
   mkdir,
   open,
   readdir,
-  rm,
   rmdir,
   stat,
   unlink,
@@ -52,6 +51,12 @@ export type StorageCopiedFile = {
   destination: string;
   relativePath: string;
   size: number;
+  sourceMtimeMs: number;
+  sourceIno: number;
+  sourceDev: number;
+  destinationIno: number;
+  destinationDev: number;
+  destinationSize: number;
 };
 
 export type StorageMigrationCopyHooks = {
@@ -71,7 +76,7 @@ export type StorageMigrationCopyResult = {
 };
 
 type WalkedTree = {
-  files: Array<{ relativePath: string; size: number; mode: number; mtimeMs: number }>;
+  files: Array<{ relativePath: string; size: number; mode: number; mtimeMs: number; ino: number; dev: number }>;
   directories: string[];
 };
 
@@ -117,6 +122,23 @@ export function planDesktopStorageMigration(current: StorageSettings, targets: D
   const workflowChanged = !isSameStoragePath(workflowDir, current.workflowDir);
   if (!assetChanged && !workflowChanged) {
     throw new StorageMigrationError(400, "保存位置没有变化，无需迁移");
+  }
+
+  const currentManagedAssetDirs = [
+    resolve(current.mediaRoot, "uploads"),
+    resolve(current.mediaRoot, "thumbnails"),
+    resolve(current.generatedDir)
+  ];
+  if (
+    currentManagedAssetDirs.some(
+      (directory) =>
+        isStoragePathInside(directory, current.workflowDir) || isStoragePathInside(current.workflowDir, directory)
+    )
+  ) {
+    throw new StorageMigrationError(
+      400,
+      "当前工作流目录与上传、缩略图或生成内容目录存在包含关系，无法安全自动迁移；请先把工作流目录与资产目录调整为互不包含的独立文件夹后再试"
+    );
   }
 
   if (
@@ -230,6 +252,63 @@ export function planDesktopStorageMigration(current: StorageSettings, targets: D
   };
 }
 
+export type AssetStorageRootRow = {
+  id: string;
+  storage_root: string | null;
+  storage_path: string;
+  thumbnail_path: string | null;
+};
+
+/**
+ * Resolves the new storage_root for every asset before any file is copied.
+ * Assets created before storage_root existed need special care: legacy
+ * generated files live under STORAGE_DIR/generated and are only covered when
+ * the current generatedDir is still the default subdirectory of mediaRoot.
+ */
+export function resolveAssetStorageUpdates(
+  rows: AssetStorageRootRow[],
+  plan: StorageMigrationPlan,
+  legacyRoot: string
+): Array<{ id: string; storageRoot: string }> {
+  const updates: Array<{ id: string; storageRoot: string }> = [];
+  const legacyGeneratedRoot = resolve(legacyRoot, "generated");
+  for (const row of rows) {
+    const legacy = row.storage_root === null;
+    const oldRoot = row.storage_root ?? legacyRoot;
+    let newRoot: string | null = null;
+    if (plan.assetChanged && isSameStoragePath(oldRoot, plan.previous.mediaRoot)) {
+      newRoot = plan.next.mediaRoot;
+      if (legacy) {
+        for (const relativePath of [row.storage_path, row.thumbnail_path].filter((value): value is string => Boolean(value))) {
+          const normalized = relativePath.replaceAll("\\", "/");
+          const isUploadOrThumbnail =
+            normalized.startsWith("uploads/") || normalized.startsWith("thumbnails/");
+          const isLegacyGenerated = normalized === "generated" || normalized.startsWith("generated/");
+          const generatedCovered =
+            !isLegacyGenerated || isSameStoragePath(plan.previous.generatedDir, legacyGeneratedRoot);
+          if (!isUploadOrThumbnail && !(isLegacyGenerated && generatedCovered)) {
+            throw new StorageMigrationError(
+              409,
+              `检测到旧版本遗留资产（${row.id}）位于迁移无法覆盖的位置（${relativePath}），已拒绝迁移以避免文件丢失；请先将旧文件迁入当前资产目录或恢复原来的生成目录设置。`
+            );
+          }
+        }
+      }
+    } else if (plan.assetChanged && isSameStoragePath(oldRoot, plan.previous.generatedDir)) {
+      newRoot = plan.next.generatedDir;
+    } else if (!plan.assetChanged) {
+      newRoot = oldRoot;
+    } else {
+      throw new StorageMigrationError(
+        409,
+        `检测到来自其他历史存储位置（${oldRoot}）的资产，无法自动迁移；请先将该目录文件迁回当前存储位置，或恢复原来的存储设置后重试。`
+      );
+    }
+    if (!isSameStoragePath(oldRoot, newRoot)) updates.push({ id: row.id, storageRoot: newRoot });
+  }
+  return updates;
+}
+
 async function readTree(root: string): Promise<WalkedTree | null> {
   let rootStat;
   try {
@@ -259,7 +338,14 @@ async function readTree(root: string): Promise<WalkedTree | null> {
         await visit(absolute, relativePath);
       } else if (entry.isFile()) {
         const info = await stat(absolute);
-        files.push({ relativePath, size: info.size, mode: info.mode, mtimeMs: info.mtimeMs });
+        files.push({
+          relativePath,
+          size: info.size,
+          mode: info.mode,
+          mtimeMs: info.mtimeMs,
+          ino: info.ino,
+          dev: info.dev
+        });
       } else {
         throw new StorageMigrationError(400, `不支持迁移的文件类型：${absolute}`);
       }
@@ -332,8 +418,10 @@ async function copyFileVerified(source: string, destination: string, expectedSiz
   let written = 0;
   const sourceHandle = await open(source, "r");
   let destinationHandle: Awaited<ReturnType<typeof open>> | null = null;
+  let destinationCreated = false;
   try {
     destinationHandle = await open(destination, "wx");
+    destinationCreated = true;
     const buffer = Buffer.allocUnsafe(1024 * 1024);
     while (true) {
       const { bytesRead } = await sourceHandle.read(buffer, 0, buffer.length, null);
@@ -348,19 +436,26 @@ async function copyFileVerified(source: string, destination: string, expectedSiz
       written += bytesRead;
     }
     await destinationHandle.sync();
+    await destinationHandle.close();
+    destinationHandle = null;
+    if (written !== expectedSize) {
+      throw new StorageMigrationError(500, `文件复制不完整：${source}`);
+    }
+    const destinationHash = await hashFile(destination);
+    if (destinationHash !== sourceHash.digest("hex")) {
+      throw new StorageMigrationError(500, `文件完整性校验失败：${destination}`);
+    }
+    await chmod(destination, mode).catch(() => undefined);
+    await utimes(destination, new Date(), new Date(mtimeMs)).catch(() => undefined);
+  } catch (error) {
+    if (destinationHandle) await destinationHandle.close().catch(() => undefined);
+    destinationHandle = null;
+    if (destinationCreated) await unlink(destination).catch(() => undefined);
+    throw error;
   } finally {
     await sourceHandle.close().catch(() => undefined);
     if (destinationHandle) await destinationHandle.close().catch(() => undefined);
   }
-  if (written !== expectedSize) {
-    throw new StorageMigrationError(500, `文件复制不完整：${source}`);
-  }
-  const destinationHash = await hashFile(destination);
-  if (destinationHash !== sourceHash.digest("hex")) {
-    throw new StorageMigrationError(500, `文件完整性校验失败：${destination}`);
-  }
-  await chmod(destination, mode).catch(() => undefined);
-  await utimes(destination, new Date(), new Date(mtimeMs)).catch(() => undefined);
 }
 
 /**
@@ -396,7 +491,6 @@ export async function copyStorageMigrationPlan(
   const files: StorageCopiedFile[] = [];
   const operationStates: StorageMigrationCopyResult["operationStates"] = [];
   let bytesCopied = 0;
-  let pendingDestination: string | null = null;
   try {
     for (const item of prepared) {
       operationStates.push({
@@ -419,20 +513,30 @@ export async function copyStorageMigrationPlan(
           source: join(item.operation.source, file.relativePath),
           destination: join(item.operation.destination, file.relativePath),
           relativePath: file.relativePath,
-          size: file.size
+          size: file.size,
+          sourceMtimeMs: file.mtimeMs,
+          sourceIno: file.ino,
+          sourceDev: file.dev,
+          destinationIno: 0,
+          destinationDev: 0,
+          destinationSize: 0
         };
         await hooks?.onBeforeCopyFile?.(copied, files.length, totalFiles);
-        pendingDestination = copied.destination;
         await copyFileVerified(copied.source, copied.destination, file.size, file.mode, file.mtimeMs);
+        const destinationInfo = await lstat(copied.destination);
+        copied.destinationIno = destinationInfo.ino;
+        copied.destinationDev = destinationInfo.dev;
+        copied.destinationSize = destinationInfo.size;
         files.push(copied);
-        pendingDestination = null;
         bytesCopied += file.size;
       }
     }
     return { files, operationStates, targetRoots, bytesCopied };
   } catch (error) {
-    if (pendingDestination) await unlink(pendingDestination).catch(() => undefined);
-    await rollbackStorageMigrationCopies({ files, operationStates, targetRoots, bytesCopied });
+    const rollback = await rollbackStorageMigrationCopies({ files, operationStates, targetRoots, bytesCopied });
+    if (rollback.warnings.length && error instanceof Error) {
+      error.message = `${error.message}（回滚提示：${rollback.warnings.join("；")}）`;
+    }
     throw error;
   }
 }
@@ -442,29 +546,53 @@ export async function copyStorageMigrationPlan(
  * commit fails; source files remain untouched.
  */
 export async function rollbackStorageMigrationCopies(result: StorageMigrationCopyResult) {
+  const warnings: string[] = [];
   for (const file of [...result.files].reverse()) {
-    await unlink(file.destination).catch(() => undefined);
+    try {
+      const info = await lstat(file.destination);
+      if (
+        !info.isFile() ||
+        info.size !== file.destinationSize ||
+        info.ino !== file.destinationIno ||
+        info.dev !== file.destinationDev
+      ) {
+        warnings.push(`目标文件已被其他操作修改，回滚时已保留：${file.destination}`);
+        continue;
+      }
+      await unlink(file.destination);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        warnings.push(`回滚时无法删除新位置文件：${file.destination}`);
+      }
+    }
   }
   for (const state of [...result.operationStates].reverse()) {
     try {
-      if (!state.destinationExisted) {
-        await rm(state.destination, { recursive: true, force: true });
-      } else {
-        await pruneEmptyDirectories(state.destination);
+      await pruneEmptyDirectories(state.destination);
+      if (state.destinationExisted) {
         await mkdir(state.destination, { recursive: true });
+      } else {
+        const remaining = await lstat(state.destination).catch(() => null);
+        if (remaining) warnings.push(`目标目录中存在额外文件，回滚时已保留：${state.destination}`);
       }
-    } catch {
-      // Best-effort rollback; the caller's original error is more useful.
+    } catch (error) {
+      warnings.push(`回滚时无法清理目标目录：${state.destination}`);
     }
   }
   for (const target of [...result.targetRoots].reverse()) {
     try {
-      if (target.existed) await mkdir(target.root, { recursive: true });
-      else await rm(target.root, { recursive: true, force: true });
-    } catch {
-      // Best-effort rollback.
+      if (target.existed) {
+        await mkdir(target.root, { recursive: true });
+      } else {
+        await pruneEmptyDirectories(target.root);
+        const remaining = await lstat(target.root).catch(() => null);
+        if (remaining) warnings.push(`目标文件夹中存在额外文件，回滚时已保留：${target.root}`);
+      }
+    } catch (error) {
+      warnings.push(`回滚时无法清理目标文件夹：${target.root}`);
     }
   }
+  return { warnings };
 }
 
 /**
@@ -477,6 +605,17 @@ export async function cleanupStorageMigrationSources(plan: StorageMigrationPlan,
   const warnings: string[] = [];
   for (const file of result.files) {
     try {
+      const info = await lstat(file.source);
+      if (
+        !info.isFile() ||
+        info.size !== file.size ||
+        info.ino !== file.sourceIno ||
+        info.dev !== file.sourceDev ||
+        Math.abs(info.mtimeMs - file.sourceMtimeMs) > 2
+      ) {
+        warnings.push(`源文件在迁移期间发生变化，已保留旧文件：${file.source}`);
+        continue;
+      }
       await unlink(file.source);
       removedFiles += 1;
     } catch (error) {
@@ -488,8 +627,12 @@ export async function cleanupStorageMigrationSources(plan: StorageMigrationPlan,
   for (const operation of plan.operations) {
     try {
       const info = await lstat(operation.source).catch(() => null);
-      if (info?.isDirectory()) await pruneEmptyDirectories(operation.source);
-    } catch {
+      if (info?.isDirectory()) {
+        await pruneEmptyDirectories(operation.source);
+        const remaining = await lstat(operation.source).catch(() => null);
+        if (remaining) warnings.push(`旧目录仍包含未迁移或已变化的文件，已保留：${operation.source}`);
+      }
+    } catch (error) {
       warnings.push(`旧目录未能清理：${operation.source}`);
     }
   }
