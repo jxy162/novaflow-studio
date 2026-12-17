@@ -994,7 +994,7 @@ function serializeOutputs(outputs: Map<string, NodeValue>, graph: WorkflowGraph)
 
 export async function executeRun(run: RunRow) {
   const { query } = await import("../lib/db");
-  activeStorage = await ensureConfiguredStorage();
+  activeStorage = await ensureConfiguredStorage(true);
   const workflowResult = await query<{ graph: unknown }>("SELECT graph FROM workflows WHERE id = $1", [
     run.workflow_id
   ]);

@@ -81,8 +81,8 @@ export async function saveStorageSettings(input: StorageSettingsInput): Promise<
   return next;
 }
 
-export async function ensureConfiguredStorage() {
-  const settings = await getStorageSettings();
+export async function ensureConfiguredStorage(force = false) {
+  const settings = await getStorageSettings(force);
   await Promise.all([
     mkdir(settings.mediaRoot, { recursive: true }),
     mkdir(settings.workflowDir, { recursive: true }),

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, shell } = require("electron");
+const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const { spawn } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
@@ -260,6 +260,29 @@ function appIconPath() {
     : path.join(__dirname, "..", "build", iconName);
 }
 
+ipcMain.handle("desktop:choose-directory", async (event, options = {}) => {
+  if (!mainWindow || event.sender !== mainWindow.webContents) return { canceled: true, path: null };
+  const title = typeof options?.title === "string" && options.title.trim() ? options.title.trim().slice(0, 120) : "选择文件夹";
+  const buttonLabel =
+    typeof options?.buttonLabel === "string" && options.buttonLabel.trim() ? options.buttonLabel.trim().slice(0, 60) : "选择文件夹";
+  const dialogOptions = {
+    title,
+    buttonLabel,
+    properties: ["openDirectory", "createDirectory"],
+    defaultPath:
+      typeof options?.defaultPath === "string" && options.defaultPath.trim() && path.isAbsolute(options.defaultPath.trim())
+        ? options.defaultPath.trim()
+        : app.getPath("documents")
+  };
+  try {
+    const result = mainWindow ? await dialog.showOpenDialog(mainWindow, dialogOptions) : await dialog.showOpenDialog(dialogOptions);
+    return { canceled: result.canceled, path: result.canceled ? null : result.filePaths[0] || null };
+  } catch (error) {
+    log("choose directory failed", String(error));
+    return { canceled: true, path: null, error: String(error?.message || error) };
+  }
+});
+
 async function createWindow() {
   mainWindow = new BrowserWindow({
     icon: appIconPath(),
@@ -341,4 +364,3 @@ app.on("before-quit", (event) => {
     void shutdown().finally(() => app.exit(0));
   }
 });
-

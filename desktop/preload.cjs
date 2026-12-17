@@ -19,3 +19,8 @@ contextBridge.exposeInMainWorld("novaflowUpdater", {
     statusListener = null;
   }
 });
+
+contextBridge.exposeInMainWorld("novaflowDesktop", {
+  isDesktop: true,
+  chooseDirectory: (options) => ipcRenderer.invoke("desktop:choose-directory", options || {})
+});

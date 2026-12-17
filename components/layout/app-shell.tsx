@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Clapperboard,
   FolderKanban,
+  HardDrive,
   Images,
   Info,
   LayoutDashboard,
@@ -37,10 +38,15 @@ const ADMIN_NAV = [
   { href: "/settings/providers", label: "模型配置", icon: Boxes }
 ];
 
+const DESKTOP_ADMIN_NAV = [
+  ...ADMIN_NAV.filter((item) => item.href !== "/admin/users"),
+  { href: "/settings/storage", label: "本地存储", icon: HardDrive }
+];
+
 export function AppShell({ user, children, desktopMode = false }: { user: SessionUser; children: React.ReactNode; desktopMode?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
-  const activeAdminNav = desktopMode ? ADMIN_NAV.filter((item) => item.href !== "/admin/users") : ADMIN_NAV;
+  const activeAdminNav = desktopMode ? DESKTOP_ADMIN_NAV : ADMIN_NAV;
   const mobileNav = desktopMode
     ? [...WORKSPACE_NAV, { href: "/admin", label: "监控", icon: ShieldCheck }]
     : user.role === "admin"
