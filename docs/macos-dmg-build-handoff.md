@@ -857,3 +857,39 @@ git add package.json pnpm-lock.yaml `
 - 打包应用 Web Agent E2E（本地 mock OpenAI-compatible 服务，故意不请求真实模型）：管理员创建 OpenAI 兼容 Profile → Studio 输入需求 → LangChain 实际调用 `/v1/chat/completions`（读取工具 10 个 + `extract-agent-proposal`，工具白名单正确）→ 面板显示 2 套方案 → 点击「应用此方案」→ 画布更新为方案 graph（3 节点/2 连接）并保存为 version 2 → 方案状态 `applied`，对话含 2 条消息与 2 个方案持久化，密钥未出现在会话/响应中。
 - 开发模式（未打包 Electron）已先行完成同样 MCP E2E（18 工具通过）与 Web Agent E2E；打包流程实测覆盖了 runtime 中 LangChain/MCP 依赖与构建脚本。
 - 已知边界：Web 助手当前一次请求返回完整方案（不逐 token 流式）；macOS 构建仍为 ad-hoc 签名（非 Developer ID、未公证）。
+
+## 14. v1.7.1 LLM 自定义端点修复与多模态补强发布记录（2026-12-17）
+
+### 14.1 版本、提交与发布
+
+- 新版本号：`1.7.1`；`package.json`、macOS workflow 的 `VERSION`/`release_tag`、README、`docs/agent.md` 与 `docs/release-notes-v1.7.1.md` 已同步更新。
+- `84f7a75` `fix: honor custom Anthropic and Google LLM endpoints`：Anthropic 将配置的 Base URL 传入 `ChatAnthropic({ anthropicApiUrl })`，Google 传入 `ChatGoogleGenerativeAI({ baseUrl })`；此前设置页字段对这两类 Provider 被忽略。新增 `tests/agent-llm.test.ts`（6 个用例）覆盖四类 Provider 构造、自定义端点、Temperature 钳制、视觉/音频默认值与 Ollama 默认地址。
+- 另补充目标复核 E2E（未进仓库，临时 userData）：在打包应用上验证 Web Agent 真实图片资产 + WAV 音频资产的 `image_url` / `input_audio` 多模态请求、只读工具白名单；MCP 音频内容块与元数据、视频抽帧、失败运行 `start_run → wait_for_run` 可读错误与运行事件。
+- Tag：`v1.7.1` → `84f7a75bc6abd99983c078a0bf38cd631f697c35`；Release ID：`486374292`，标题 `NovaFlow Studio v1.7.1`，最新正式版本（非 draft、非 prerelease）。
+- `v1.7.0`、`v1.6.8` 等既有 Release 资产保持不变。
+
+### 14.2 最终构建与 CI
+
+- CI run：[50057416031](https://github.com/jxy162/novaflow-studio/actions/runs/50057416031)（head `84f7a75`），`verify` 与 `docker` 均成功。
+- macOS Workflow run：[50058494053](https://github.com/jxy162/novaflow-studio/actions/runs/50058494053)（attempt 1），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- x64 与 arm64 均通过运行时 Mach-O 验签/架构校验、Bundle 元数据、runtime smoke 与上传前后 Release 校验；Windows 三个资产在上传前后 `name`、`size`、`digest` 未变；Release 无 `latest-mac.yml`。
+
+### 14.3 v1.7.1 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.7.1.exe` | 203751754 | `64d7207a58ad2f148173da3e2b6f85376f37db03c645063a415b1933a1a22ee9` |
+| `NovaFlow-Studio-Setup-1.7.1.exe.blockmap` | 212517 | `9eefd19fc4a8a0c10ec39796ab24e58dbecfbf94091f9447e8944b4b1fe8d320` |
+| `latest.yml` | 359 | `8165a845c30e6be31da51b2cb1c695450dd049f78148bdd40e1e6298679c8005` |
+| `NovaFlow-Studio-1.7.1-x64.dmg` | 317440709 | `1be13cfafc5e703cb289acabd73edac6ccb2d5f935e586193a4d475fbe797da1` |
+| `NovaFlow-Studio-1.7.1-arm64.dmg` | 286287213 | `f23c36448db1ce04bf41aba60f9f27e763b2180b1002d7619553ab5a36f36b7b` |
+
+### 14.4 本地回归与测试
+
+- `pnpm typecheck`、`pnpm test`（20 个测试文件、188 个测试）、`pnpm build`：通过。
+- Windows：`pnpm desktop:dist` 成功构建 `NovaFlow-Studio-Setup-1.7.1.exe` 及 blockmap/latest.yml；runtime smoke 通过；在 `release/win-unpacked` 实际启动 v1.7.1 并复跑目标复核 E2E，全部通过：
+  - Web Agent 多模态请求实际包含 `image_url`（真实导入 PNG 资产）与 `input_audio`（真实上传 WAV 资产）；工具仅为 10 个只读工具 + `extract-agent-proposal`；2 方案生成并持久化。
+  - MCP `inspect_asset` 音频内容块含时长 0.6s / 采样率 8000 / 单声道；1s 视频导入后抽帧返回 2 个 image 内容块（160×90）。
+  - 失败运行诊断：`wait_for_run` 返回 `status=failed`、错误「图片输入节点尚未选择素材或填写 URL」、6 条事件；`get_run` 可读取。
+- Docker：默认 `novaflow` 栈重建为 `1.7.1`，`db`/`web`/`worker` 健康，`/api/health` 正常；Web 端 MCP 入口 `/api/mcp` 与 `/api/desktop/mcp` 仍返回 404。
+- `pnpm desktop:prepare` 在本地 Windows 上重新生成 runtime（含 MCP stdio bundle）并包含在 v1.7.1 安装包/解包目录中。
