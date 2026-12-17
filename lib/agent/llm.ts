@@ -28,18 +28,21 @@ export function agentModelConfig(profile: AgentLlmProfileRuntime): AgentModelCon
  */
 export function createAgentChatModel(profile: AgentLlmProfileRuntime): BaseChatModel {
   const { temperature } = agentModelConfig(profile);
+  const baseUrl = profile.baseUrl?.trim() || "";
   switch (profile.provider) {
     case "anthropic":
       return new ChatAnthropic({
         model: profile.model,
         apiKey: profile.apiKey,
-        temperature
+        temperature,
+        ...(baseUrl ? { anthropicApiUrl: baseUrl } : {})
       });
     case "google":
       return new ChatGoogleGenerativeAI({
         model: profile.model,
         apiKey: profile.apiKey,
-        temperature
+        temperature,
+        ...(baseUrl ? { baseUrl } : {})
       });
     case "ollama":
       return new ChatOllama({
@@ -53,7 +56,7 @@ export function createAgentChatModel(profile: AgentLlmProfileRuntime): BaseChatM
         model: profile.model,
         apiKey: profile.apiKey || "not-needed",
         temperature,
-        configuration: profile.baseUrl ? { baseURL: profile.baseUrl } : undefined
+        configuration: baseUrl ? { baseURL: baseUrl } : undefined
       });
   }
 }

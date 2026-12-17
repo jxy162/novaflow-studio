@@ -75,7 +75,7 @@ MCP 资源包括 `novaflow://node-catalog`、`novaflow://workflows/{workflowId}`
 管理员进入 **管理后台 → AI 助手**（`/settings/agent`）：
 
 - 支持预设：OpenAI、DeepSeek、通义千问 / DashScope、Moonshot / Kimi、SiliconFlow、OpenRouter、Anthropic Claude、Google Gemini、Ollama 本地模型、自定义 OpenAI 兼容服务。
-- 可配置名称、Provider 类型、Base URL、模型 ID、API Key、Temperature、是否支持视觉 / 音频、是否启用、是否默认。
+- 可配置名称、Provider 类型、Base URL、模型 ID、API Key、Temperature、是否支持视觉 / 音频、是否启用、是否默认。OpenAI 兼容与 Ollama 使用自定义 Base URL；Anthropic 与 Google 也可填写代理/自定义端点，留空时使用官方地址。
 - API Key 使用 AES-256-GCM 在服务端加密保存；读取接口只返回 `hasApiKey` 标记，不返回明文。
 - Studio 默认使用已启用的默认配置；没有可用配置时，AI 助手会提示先去设置页配置。
 
