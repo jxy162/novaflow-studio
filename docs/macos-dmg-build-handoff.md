@@ -7,7 +7,7 @@
 > 基线提交：`ee43cc32ef426305ce945329445e70e5e6e585aa`  
 > 当前状态：工作区有未提交的跨平台改动；**尚未创建 macOS 工作流，尚未执行 macOS 构建、签名验证、上传或推送。**
 >
-> **接手后更新（2026-12-17）**：以下 §0–§9 保留交接时的原始记录；v1.6.6 初始交付结果见 §10，UX 升级与修复新版本 **v1.6.7** 的发布记录见 §11。
+> **接手后更新（2026-12-17）**：以下 §0–§9 保留交接时的原始记录；v1.6.6 初始交付结果见 §10，UX 升级与修复版本 **v1.6.7** 的发布记录见 §11，本地存储位置配置与迁移版本 **v1.6.8** 的发布记录见 §12。
 
 ## 0. 本次交接范围
 
@@ -786,3 +786,37 @@ git add package.json pnpm-lock.yaml `
 - Docker：默认 `novaflow` 栈执行 `docker compose up -d --build`，`db`/`web`/`worker` 均 healthy，迁移成功，`/api/health` 返回 `status=ok`，web 内 package version 为 `1.6.7`；测试用户与临时工作流已清理，未保留额外测试栈。
 - Windows：`pnpm desktop:dist` 成功构建 v1.6.7 NSIS 安装包及其 blockmap/latest.yml；`release/win-unpacked` runtime smoke 通过；实际启动打包应用，窗口标题“概览 · NovaFlow Studio”，`/api/health` ok、`/login` HTTP 200，关闭后本地服务停止。其产物与 Release v1.6.7 中 Windows 资产 SHA256 一致。
 - 无头 Edge 验证：Bezier 连线、端口增减与刷新持久化、节点旁 18px 间距浮窗、聚焦放大居中及背景变暗、时间轴拖拽修剪/变速/静音/重排/刷新持久化、多视频输出的 3 段时间轴展开及禁用跨组重排、节点内嵌 3D 与轨迹播放均通过，页面无运行时错误。
+
+## 12. v1.6.8 本地存储位置配置与迁移发布记录（2026-12-17）
+
+### 12.1 版本、提交与发布
+
+- 新版本号：`1.6.8`；`package.json`、macOS workflow 的 `VERSION`/`release_tag`、README 与 `docs/release-notes-v1.6.8.md` 已同步更新。
+- `3d1aaa4` `feat: add configurable local desktop storage with migration`：桌面版「本地存储」设置（资产库内容保存位置 / 工作流保存位置）、Electron 文件夹选择桥接、复制校验/回滚/清理迁移、Worker 启动时刷新存储设置与 Web 隔离。
+- `27183f8` `fix: harden local storage migration safety`：旧重叠目录拒绝、跨 Web/Worker 的数据库迁移锁与写入互斥、回滚只清理本次创建内容、源文件指纹校验、legacy NULL 根校验、禁用桌面版旧 PATCH 与测试扩展。
+- Tag：`v1.6.8` → `27183f83c4200acf061c967605273d3bcd541e50`；Release ID：`485910928`，标题 `NovaFlow Studio v1.6.8`，最新正式版本（非 draft、非 prerelease）。
+- `v1.6.7` 与 `v1.6.6` 的既有 Release 资产保持不变。
+
+### 12.2 最终构建与 CI
+
+- CI run：[49988694526](https://github.com/jxy162/novaflow-studio/actions/runs/49988694526)（head `27183f8`），`verify` 与 `docker` 均成功；前序功能提交 `3d1aaa4` 的 CI `49986674815` 亦成功。
+- macOS Workflow run：[49989426988](https://github.com/jxy162/novaflow-studio/actions/runs/49989426988)（attempt 1），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- x64 与 arm64 均通过：`identityName=-`、`Signature=adhoc`、`TeamIdentifier=not set`、各 133 个嵌套 runtime Mach-O 验签与架构校验、Bundle 元数据、runtime smoke、上传前后 Release 校验；Release 中无 `latest-mac.yml`。
+
+### 12.3 v1.6.8 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.6.8.exe` | 202699117 | `dd96e614067c2c926baade36eebd3d97de67ee160518276ad24dfc0ebdf58342` |
+| `NovaFlow-Studio-Setup-1.6.8.exe.blockmap` | 211863 | `204b730446a069b3d7cf1c94abb95e8502bfae401d70676b93112620f8592d3d` |
+| `latest.yml` | 359 | `c5b4945f30fc856fe9cefd86486b16cef38da9cdc91ec87a7290fa73220f43e5` |
+| `NovaFlow-Studio-1.6.8-x64.dmg` | 316224107 | `5ba56b0a48f4b886b83fa4a6e3062c9df34aba81f1b237804fea7bd530a4ca15` |
+| `NovaFlow-Studio-1.6.8-arm64.dmg` | 285102068 | `66af15c3751f7ed921447e5edf139fb94586ec8ab6e736607e1a75831595b47d` |
+
+### 12.4 本地回归与测试
+
+- `pnpm typecheck`、`pnpm test`（12 个测试文件、88 个测试；其中 `storage-migration.test.ts` 15 个）、`pnpm build`：通过。
+- Docker：默认 `novaflow` 栈 `docker compose up -d --build` 后 `db`/`web`/`worker` 均 healthy，`/api/health` 正常。Web 端 `/settings/storage` 仍为原「存储设置」页面，原 `GET`/同值 `PATCH /api/settings/storage` 返回 200 且行为未变；新增 `/api/desktop/storage` 与 `/api/desktop/storage/migrate` 在 Web 模式返回 404。
+- Windows：`pnpm desktop:dist` 成功构建 `NovaFlow-Studio-Setup-1.6.8.exe` 及 blockmap/latest.yml；`release/win-unpacked` runtime smoke 通过；打包应用实际启动并完成界面迁移测试（临时 userData，导入资产 + 工作流快照 + 生成内容，迁移至自定义目录，验证文件可读、DB 路径、旧文件清理与非空目标 400），全部通过。
+- 并发互斥测试：128 MB 文件迁移期间并发触发第二次迁移与图片导入，分别返回 409，首个迁移成功；第二个目标目录未被创建，资产、工作流与设置保持一致。
+- 迁移安全测试：旧目录重叠布局拒绝、非空目标拒绝、回滚保留外部文件、`EEXIST` 不删除外部文件、源文件变化警告、legacy NULL 根映射/拒绝均有单元测试覆盖。
