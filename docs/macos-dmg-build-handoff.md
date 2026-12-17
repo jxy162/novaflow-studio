@@ -820,3 +820,40 @@ git add package.json pnpm-lock.yaml `
 - Windows：`pnpm desktop:dist` 成功构建 `NovaFlow-Studio-Setup-1.6.8.exe` 及 blockmap/latest.yml；`release/win-unpacked` runtime smoke 通过；打包应用实际启动并完成界面迁移测试（临时 userData，导入资产 + 工作流快照 + 生成内容，迁移至自定义目录，验证文件可读、DB 路径、旧文件清理与非空目标 400），全部通过。
 - 并发互斥测试：128 MB 文件迁移期间并发触发第二次迁移与图片导入，分别返回 409，首个迁移成功；第二个目标目录未被创建，资产、工作流与设置保持一致。
 - 迁移安全测试：旧目录重叠布局拒绝、非空目标拒绝、回滚保留外部文件、`EEXIST` 不删除外部文件、源文件变化警告、legacy NULL 根映射/拒绝均有单元测试覆盖。
+
+## 13. v1.7.0 Agent 能力（本地 MCP + Web LangChain AI 助手）发布记录（2026-12-17）
+
+### 13.1 版本、提交与发布
+
+- 新版本号：`1.7.0`；`package.json`、macOS workflow 的 `VERSION`/`release_tag`、README、`docs/agent.md` 与 `docs/release-notes-v1.7.0.md` 已同步更新。
+- `d3a99e1` `feat: add local MCP server and LangChain workflow agent`：共享 Agent 服务层（工作流 ops/版本乐观锁、素材/多模态检查、运行服务、18 工具注册表）、桌面版 MCP（Streamable HTTP、旧版 SSE、stdio 桥、Token 设置与 UI）、Web LLM 多服务配置（AES-256-GCM 密钥）、LangChain.js 方案生成（只读工具隔离、2–3 方案、多模态附件、对话持久化）与 Studio AI 助手面板（用户选择后应用、撤销与保存）。
+- `81906b5` `chore: add agent database migration`：补交 `db/0005_agent.sql`（LLM 配置、会话、消息、方案表）。
+- Tag：`v1.7.0` → `81906b5656a4ac974023e4939cdea81103e04659`；Release ID：`486338538`，标题 `NovaFlow Studio v1.7.0`，最新正式版本（非 draft、非 prerelease）。
+- `v1.6.8`、`v1.6.7` 与 `v1.6.6` 的既有 Release 资产保持不变。
+
+### 13.2 最终构建与 CI
+
+- CI run：[50052288485](https://github.com/jxy162/novaflow-studio/actions/runs/50052288485)（head `81906b5`），`verify` 与 `docker` 均成功；前序功能提交 `d3a99e1` 的 CI `50052261600` 亦成功。
+- macOS Workflow run：[50053435567](https://github.com/jxy162/novaflow-studio/actions/runs/50053435567)（attempt 1），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- x64 与 arm64 均通过：`identityName=-`、`Signature=adhoc`、`TeamIdentifier=not set`、嵌套 runtime Mach-O 验签与架构校验、Bundle 元数据、runtime smoke、上传前后 Release 校验；Release 中无 `latest-mac.yml`。Windows 三个资产在上传前后 `name`、`size`、`digest` 均未变化。
+
+### 13.3 v1.7.0 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.7.0.exe` | 203751704 | `03f48889be740b8561c9c350ce07502f97075e72b8ac6ca11a0e42d07780669d` |
+| `NovaFlow-Studio-Setup-1.7.0.exe.blockmap` | 212612 | `1bc5b7f222d2d0069726e6c1f6b422e0e8ce17d500e5e3867e9019db9694c871` |
+| `latest.yml` | 359 | `3fef4019f72147e01b401b1d71e831a05efa861d86d0c5029172d4478bd85822` |
+| `NovaFlow-Studio-1.7.0-x64.dmg` | 317439765 | `be5f602adbf818be64796707468311d57b09ef256af71edfd0498809a4ef7645` |
+| `NovaFlow-Studio-1.7.0-arm64.dmg` | 286286829 | `fe353db605372767bcad1a3790e298e9cb249bc9f0cc96c5a7cb2597fce1b94d` |
+
+### 13.4 本地回归与测试
+
+- `pnpm typecheck`、`pnpm test`（19 个测试文件、182 个测试）、`pnpm build`：通过。
+- Docker：默认 `novaflow` 栈 `docker compose up -d --build` 后 `db`/`web`/`worker` 均 healthy，迁移（含 `0005_agent.sql`）成功，web 内 package version 为 `1.7.0`，`/api/health` 正常。Web 端 `/settings/agent` 返回 200 且展示 AI 助手配置；`/api/agent/llm-profiles`、`/api/agent/availability` 正常（临时 Profile 创建/删除、密钥不回传）；`/settings/mcp` 在 Web 重定向到 `/settings/agent`，`/api/mcp`、`/api/mcp/sse`、`/api/desktop/mcp` 均返回 404。
+- Windows：`pnpm desktop:dist` 成功构建 `NovaFlow-Studio-Setup-1.7.0.exe` 及 blockmap/latest.yml；`release/win-unpacked` runtime smoke 通过。产物 SHA256 与 Release v1.7.0 中 Windows 资产一致。
+- 打包应用 MCP E2E（临时 userData，实际启动 `release/win-unpacked/NovaFlow Studio.exe`）：Streamable HTTP、旧版 SSE（仅 query token）与 stdio（Electron exe + `ELECTRON_RUN_AS_NODE=1` + `resources/runtime/mcp/stdio.cjs`）三种传输均列出 18 工具并调用成功；经 MCP 导入本地图片 → `inspect_asset` 返回 image 内容块与 localPath → 创建/补丁工作流（图片输入 → 输出，2 节点/1 连接）→ 校验 → `start_run` → `wait_for_run` 成功 → `get_run` 输出包含导入资产 → `list_runs`/资源读取 → 未授权 401；沿同一路径的 SSE 与 stdio 调用也通过。
+- 打包应用 Agent UI E2E（CDP）：`/settings/agent` 展示并验证密钥不回传；`/settings/mcp` 页面开启 MCP 并展示 Streamable HTTP/SSE/stdio 配置；Studio 打开 AI 助手面板，显示已配置模型、快捷提示、需求输入、关联素材按钮且提交可用。
+- 打包应用 Web Agent E2E（本地 mock OpenAI-compatible 服务，故意不请求真实模型）：管理员创建 OpenAI 兼容 Profile → Studio 输入需求 → LangChain 实际调用 `/v1/chat/completions`（读取工具 10 个 + `extract-agent-proposal`，工具白名单正确）→ 面板显示 2 套方案 → 点击「应用此方案」→ 画布更新为方案 graph（3 节点/2 连接）并保存为 version 2 → 方案状态 `applied`，对话含 2 条消息与 2 个方案持久化，密钥未出现在会话/响应中。
+- 开发模式（未打包 Electron）已先行完成同样 MCP E2E（18 工具通过）与 Web Agent E2E；打包流程实测覆盖了 runtime 中 LangChain/MCP 依赖与构建脚本。
+- 已知边界：Web 助手当前一次请求返回完整方案（不逐 token 流式）；macOS 构建仍为 ad-hoc 签名（非 Developer ID、未公证）。
