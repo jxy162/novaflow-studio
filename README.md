@@ -16,6 +16,8 @@
 - **3D 运镜预演台**：用 Three.js 构建拟物摄影棚场景，在节点内嵌 3D 视图中设计机位关键帧、目标点与轨迹，播放时展示摄影机位置与已行进轨迹，预演后可烘焙为镜头运动。
 - **团队与协作**：团队空间、成员角色、工作流共享、实时在线状态与多人共同编辑。
 - **自定义存储**：Web 管理员可在 `/settings/storage` 设置工作流快照、生成视频、上传与缩略图的存储目录；桌面版可在「管理后台 → 本地存储」分别配置资产库内容保存位置与工作流保存位置，并在修改时安全迁移现有文件，线上 Web 端行为保持不变。
+- **MCP 服务（本地版）**：桌面版「管理后台 → MCP 服务」可开启本地 MCP，支持 Streamable HTTP、旧版 SSE 与 stdio 桥接；外部 Agent 可读取素材、修改工作流与时间轴、导入素材、启动/等待/取消视频生成并取回结果，支持图片、视频抽帧与音频内容查看。详见 [Agent 接入文档](docs/agent.md)。
+- **AI 助手（Web / 桌面）**：管理员可在「AI 助手」配置多家 LLM 服务（OpenAI 兼容、DeepSeek、DashScope、Moonshot、SiliconFlow、OpenRouter、Anthropic、Google Gemini、Ollama 与自定义）；Studio 内按需求生成 2–3 套可执行工作流方案，由用户选择后应用到画布，支持只读工具调用、多模态素材理解与对话历史。详见 [Agent 接入文档](docs/agent.md)。
 - **Provider Profiles**：参考 CC Switch 的配置方案，提供预设模板、配置档案、模型目录、默认配置切换、复制与排序。
 - **自定义 API**：通过 JSON 模板定义创建请求、状态路径、成功/失败值、结果路径和占位符，无需改代码。
 - **媒体处理**：ffmpeg 视频拼接、抽帧、缩略图；支持视频 Range 播放。
@@ -58,7 +60,7 @@ pnpm desktop:run
 pnpm desktop:dist
 ```
 
-安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.6.8` 的 Windows 安装包约 200 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
+安装包输出到 `release/NovaFlow-Studio-Setup-<version>.exe`。`v1.7.0` 的 Windows 安装包约 200 MB，安装包、可执行文件、桌面/开始菜单快捷方式、任务栏、窗口和页面 Logo 均使用同一套品牌图标。
 
 > 自动更新：Windows 安装版会从 GitHub Releases 检查更新，支持后台下载、应用内进度显示、退出时自动安装，以及「关于与更新」页面手动检查。
 > 升级说明：`v1.5.7` 安装器会自动关闭旧实例，并使用 Windows 长路径前缀清理早期版本遗留的 `.pnpm` 目录，已实测 `1.4.2 → 1.5.7` 覆盖升级通过。只有在安装目录处于异常损坏状态、自动清理仍失败时，才需要先手动运行旧版 `Uninstall NovaFlow Studio.exe /S`。

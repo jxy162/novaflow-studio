@@ -7,6 +7,10 @@ const EnvSchema = z.object({
     .optional()
     .default("false")
     .transform((value) => value === "true"),
+  // Only set by desktop/main.cjs when the bundled stdio bridge exists. Used to
+  // build the copy-paste stdio client configuration for the local MCP server.
+  NOVAFLOW_DESKTOP_EXECUTABLE: z.string().optional(),
+  NOVAFLOW_DESKTOP_MCP_STDIO: z.string().optional(),
   FFMPEG_PATH: z.string().optional(),
   FFPROBE_PATH: z.string().optional(),
   DATABASE_URL: z.string().min(1),
@@ -47,4 +51,3 @@ export function env(): AppEnv {
   }
   return cached;
 }
-

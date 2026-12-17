@@ -24,6 +24,7 @@ import {
 } from "@xyflow/react";
 import {
   ArrowLeft,
+  Bot,
   Check,
   ChevronDown,
   Download,
@@ -44,13 +45,14 @@ import {
 import { toast } from "sonner";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
-import { NODE_DEFINITIONS, executionPlan, getNodePorts } from "@/lib/workflow";
+import { GraphSchema, NODE_DEFINITIONS, executionPlan, getNodePorts } from "@/lib/workflow";
 import { NODE_DEFAULT_CONFIG } from "@/lib/node-defaults";
 import { modelSupportsImage, modelSupportsVideo, type NodeExtraPorts, type ProviderPublic, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "@/lib/types";
 import { normalizeClip, type TimelineClipItem } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 import { NodePalette } from "@/components/studio/node-palette";
 import { NodeInspector } from "@/components/studio/node-inspector";
+import { StudioAgentPanel, type AgentSolutionItem } from "@/components/studio/studio-agent-panel";
 import { RunConsole, type ActiveRun, type RunLog } from "@/components/studio/run-console";
 import { StudioFlowNode, StudioNodeActionsContext } from "@/components/studio/studio-node";
 import { ShareDialog } from "@/components/studio/share-dialog";
@@ -287,6 +289,7 @@ function StudioEditor({
   const [runConsoleOpen, setRunConsoleOpen] = useState(true);
   const [startingRun, setStartingRun] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
   const [activeEditors, setActiveEditors] = useState<Array<{ id: string; username: string; name: string; cursor_node_id?: string | null }>>([]);
   const remoteVersionRef = useRef(workflow.version);
   const remoteWarningRef = useRef(false);
@@ -829,6 +832,58 @@ function StudioEditor({
     URL.revokeObjectURL(url);
   }
 
+  function toggleAgentPanel() {
+    if (!agentOpen) {
+      if (focusedNodeIdRef.current) exitFocus();
+      selectedNodeIdRef.current = null;
+      setSelectedNodeId(null);
+      setNodes((current) => current.map((node) => ({ ...node, selected: false })));
+    }
+    setAgentOpen((value) => !value);
+  }
+
+  async function applyAgentSolution(solution: AgentSolutionItem): Promise<boolean> {
+    if (!canEdit) return false;
+    const parsed = GraphSchema.safeParse(solution.graph);
+    if (!parsed.success) {
+      toast.error("方案中的工作流结构无效，无法应用");
+      return false;
+    }
+    const nextGraph = parsed.data as WorkflowGraph;
+    const nextNodes: StudioNode[] = nextGraph.nodes.map((node) => ({
+      id: node.id,
+      type: node.type,
+      position: { ...node.position },
+      style: { width: NODE_WIDTH },
+      data: {
+        label: node.data.label,
+        config: node.data.config,
+        ...(node.data.extraPorts ? { extraPorts: node.data.extraPorts } : {}),
+        nodeType: node.type,
+        runStatus: "idle"
+      },
+      selected: false
+    }));
+    const nextEdges = nextGraph.edges.map((edge) => decorateEdge(edge));
+    pushHistory(true);
+    if (focusedNodeIdRef.current) {
+      focusedNodeIdRef.current = null;
+      preFocusViewportRef.current = null;
+      setFocusedNodeId(null);
+    }
+    selectedNodeIdRef.current = null;
+    setSelectedNodeId(null);
+    nodesRef.current = nextNodes;
+    edgesRef.current = nextEdges;
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+    markChanged();
+    window.setTimeout(() => {
+      void fitView({ padding: 0.26, duration: 500, maxZoom: 1 });
+    }, 80);
+    return saveWorkflow(true);
+  }
+
   function updateRunNode(nodeId: string, status: "idle" | "running" | "success" | "error") {
     setNodes((current) =>
       current.map((node) => (node.id === nodeId ? { ...node, data: { ...node.data, runStatus: status } } : node))
@@ -1007,6 +1062,16 @@ function StudioEditor({
           <Download className="size-3.5" />
         </Button>
         <div className="flex-1" />
+        <Button
+          variant={agentOpen ? "secondary" : "ghost"}
+          size="sm"
+          onClick={toggleAgentPanel}
+          title="AI 助手：生成可选的工作流方案"
+          data-testid="studio-agent-toggle"
+        >
+          <Bot className="size-3.5" />
+          <span className="hidden md:inline">AI 助手</span>
+        </Button>
         {activeRun ? (
           <Button variant="ghost" size="sm" onClick={() => setRunConsoleOpen((value) => !value)} className="hidden sm:inline-flex">
             <Terminal className="size-3.5" /> 日志
@@ -1037,6 +1102,7 @@ function StudioEditor({
             nodesDraggable={!focusedNodeId}
             onSelectionChange={({ nodes: selectedNodes }) => {
               if (selectedNodes.length) {
+                if (agentOpen) setAgentOpen(false);
                 const nextId = selectedNodes[0].id;
                 if (focusedNodeIdRef.current && focusedNodeIdRef.current !== nextId) exitFocus();
                 setSelectedNodeId(nextId);
@@ -1154,6 +1220,17 @@ function StudioEditor({
               />
             </div>
           ) : null}
+
+          <StudioAgentPanel
+            open={agentOpen}
+            onClose={() => setAgentOpen(false)}
+            workflowId={workflow.id}
+            version={version}
+            getGraph={serializeGraph}
+            assets={assets}
+            canEdit={canEdit}
+            onApplySolution={applyAgentSolution}
+          />
         </main>
 
         <RunConsole

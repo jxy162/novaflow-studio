@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Bot,
   Boxes,
   ChevronRight,
   Clapperboard,
@@ -13,6 +14,7 @@ import {
   LayoutDashboard,
   LogOut,
   Plus,
+  Server,
   ShieldCheck,
   Sparkles,
   UserRound,
@@ -35,12 +37,14 @@ const WORKSPACE_NAV = [
 const ADMIN_NAV = [
   { href: "/admin", label: "管理后台", icon: ShieldCheck },
   { href: "/admin/users", label: "用户管理", icon: Users },
-  { href: "/settings/providers", label: "模型配置", icon: Boxes }
+  { href: "/settings/providers", label: "模型配置", icon: Boxes },
+  { href: "/settings/agent", label: "AI 助手", icon: Bot }
 ];
 
 const DESKTOP_ADMIN_NAV = [
   ...ADMIN_NAV.filter((item) => item.href !== "/admin/users"),
-  { href: "/settings/storage", label: "本地存储", icon: HardDrive }
+  { href: "/settings/storage", label: "本地存储", icon: HardDrive },
+  { href: "/settings/mcp", label: "MCP 服务", icon: Server }
 ];
 
 export function AppShell({ user, children, desktopMode = false }: { user: SessionUser; children: React.ReactNode; desktopMode?: boolean }) {

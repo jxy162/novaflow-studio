@@ -191,6 +191,20 @@ async function startServices() {
   const webPort = await freePort(3210);
   const appUrl = `http://127.0.0.1:${webPort}`;
   const runtime = runtimeRoot();
+  // The stdio bridge is produced by scripts/build-desktop-mcp.mjs after the
+  // runtime bundle. Only advertise it to Next when the file really exists, so
+  // dev runs without a prepared runtime simply omit the stdio connection
+  // config instead of pointing clients at a missing script.
+  const mcpStdioScript = path.join(runtime, "mcp", "stdio.cjs");
+  const mcpEnv = fs.existsSync(mcpStdioScript)
+    ? {
+        NOVAFLOW_DESKTOP_EXECUTABLE: process.execPath,
+        NOVAFLOW_DESKTOP_MCP_STDIO: mcpStdioScript
+      }
+    : {};
+  if (!fs.existsSync(mcpStdioScript)) {
+    log("MCP stdio bridge missing; run pnpm desktop:mcp", mcpStdioScript);
+  }
   const commonEnv = {
     NODE_ENV: "production",
     NOVAFLOW_DESKTOP: "true",
@@ -209,7 +223,8 @@ async function startServices() {
     ALLOW_PRIVATE_EGRESS: "false",
     FFMPEG_PATH: path.join(runtime, "bin", `ffmpeg${executableSuffix}`),
     FFPROBE_PATH: path.join(runtime, "bin", `ffprobe${executableSuffix}`),
-    NEXT_TELEMETRY_DISABLED: "1"
+    NEXT_TELEMETRY_DISABLED: "1",
+    ...mcpEnv
   };
 
   const migration = runScript("migrate", path.join(runtime, "dist/scripts/migrate.js"), commonEnv, runtime);
