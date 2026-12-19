@@ -1,11 +1,15 @@
 # NovaFlow Studio
 
-轻量、自托管的节点式 AI 视频生成工作台。把 Prompt、参考图、视频模型、拼接、抽帧和输出组织成可复用 DAG，在浏览器里完成从创意到成片的整个流程。
+轻量、自托管的节点式 AI 视频创作工作台。把分镜、人物设定、白模站位、Prompt、参考图、视频模型、剪辑、拼接、抽帧与输出组织成可复用 DAG，在浏览器里完成从前期设定到成片的整个流程。
+
+**当前版本：v1.11.0**（2026-12-19）· [发布说明](docs/release-notes-v1.11.0.md) · [下载最新版](https://github.com/jxy162/novaflow-studio/releases/latest) · [前期设定文档](docs/preproduction.md)
 
 > 设计参考了 ReUI 的现代组件质感与 LibTV 的创作工作台信息架构，但代码、交互和执行引擎均为独立实现。
 ![NovaFlow Studio 工作流编辑器](docs/studio.png)
 
 <p align="center"><a href="docs/provider-profiles.png">模型配置</a> · <a href="docs/provider-presets.png">配置预设</a> · <a href="docs/provider-model-discovery.png">拉取模型列表</a> · <a href="docs/image-input-sources.png">多来源图片输入</a> · <a href="docs/admin.png">管理后台</a> · <a href="docs/admin-users.png">用户管理</a> · <a href="docs/account.png">账户设置</a> · <a href="docs/dashboard.png">项目概览</a> · <a href="docs/assets.png">资产库</a> · <a href="docs/register.png">注册页</a></p>
+
+<p align="center"><a href="docs/storyboard-editor.png">分镜表编辑</a> · <a href="docs/character-definitions.png">人物定义</a> · <a href="docs/white-model-designer.png">白模设计</a> · <a href="docs/ai-storyboard-mode.png">AI 分镜成片</a> · <a href="docs/video-workbench.png">剪辑工作台</a></p>
 
 ## 核心能力
 
@@ -14,8 +18,7 @@
 - **多模型适配器**：内置 fal.ai、Replicate、Runway，并提供通用 HTTP 创建任务/轮询状态适配器，同时支持文生视频、图生视频、文生图片与图生图片。
 - **全屏剪辑工作台**：正常模式检查器保持 400px 紧凑浮窗，节点拖拽时自动收起、落点后重新避让；剪辑/拼接节点可进入独立全屏剪辑工作台，提供真实素材预览、项目媒体池、片段分割/复制/删除、拖动重排、修剪手柄、播放头设为入点/出点、变速、音量/静音、转场、多轨原声与背景音乐、导出设置、撤销/重做、自动保存与 100%–800% 时间线缩放。时间线段支持显式 `sourceIndex`，同一源可拆分或重复使用，旧版配置保持按位兼容。
 - **3D 运镜预演台**：用 Three.js 构建拟物摄影棚场景，在节点内嵌 3D 视图中设计机位关键帧、目标点与轨迹，播放时展示摄影机位置与已行进轨迹，预演后可烘焙为镜头运动；正常模式保持 400px 紧凑检查器，可进入覆盖整屏的全屏预演，Esc 从输入控件内也可收起并恢复。
-- **分镜表**：新增独立分镜表工作区与编辑页，可从 Markdown 自动识别分镜（表格、镜头标题 + 字段块、编号标题回退），支持导入预览、逐镜编辑、自动保存、Markdown 导出与携带人物/白模快照的 JSON 分镜包往返；有未匹配名称警告与版本冲突保护。详见 [前期设定文档](docs/preproduction.md)。
-- **人物定义与白模设计**：人物定义支持从素材库引用最多 8 张参考图（可设主参考图）、外貌/服装/性格/身份与人物关系；白模设计在俯视舞台上拖动人物与相机，设置朝向、姿态、景深、机位与 FOV，自动推导左右/前后/距离关系。选用后在视频生成节点的「人物与白模」区引用，Worker 会把人物设定、关系与白模站位注入 prompt，并按策略选择一个参考图。详见 [前期设定文档](docs/preproduction.md)。
+- **前期设定与 AI 分镜成片（v1.11.0）**：独立分镜表、人物定义与白模设计工作区；Markdown 自动识别/导入导出分镜，人物参考图直接引用素材库，白模俯视舞台自动推导位置与关系。视频节点可按 ID 引用人物/白模，Worker 自动注入 prompt 与参考图；**AI 助手独有「分镜成片」**，可将分镜内容直接转化为分镜表 + 逐镜头视频 → 剪辑 → 输出工作流。详见下文与 [前期设定文档](docs/preproduction.md)。
 - **工作流分享与自定义批量添加节点**：工作流可导出为 `.novaflow.json` 分享文件并导入为新项目（兼容旧版导出、支持文件/拖拽/粘贴、格式校验、素材缺失提示）；节点面板支持自定义批量添加任意节点类型、数量与初始内容。详见 [编辑体验文档](docs/editor-ux.md) 与 [工作流分享文档](docs/workflow-sharing.md)。
 - **团队与协作**：团队空间、成员角色、工作流共享、实时在线状态与多人共同编辑。
 - **自定义存储**：Web 管理员可在 `/settings/storage` 设置工作流快照、生成视频、上传与缩略图的存储目录；桌面版可在「管理后台 → 本地存储」分别配置资产库内容保存位置与工作流保存位置，并在修改时安全迁移现有文件，线上 Web 端行为保持不变。
@@ -32,6 +35,72 @@
 - **管理员后台**：实时队列、全局生成历史、Token 排行、用户管理和 GitHub 风格活跃度热力图。
 - **个人账户页**：资料维护、密码修改、Token 用量、配额进度和最近生成记录。
 
+## 分镜、人物与白模（v1.11.0）
+
+分镜表、人物定义、白模设计不是孤立的文档，而是直接参与视频生成的前期设定：分镜约束镜头顺序、时长与画面内容，人物定义固定身份、外貌与关系，白模站位约束画面左右、前后、朝向与距离。完成设定后，可在视频节点的「人物与白模」区直接引用，或交给 AI 助手把分镜内容转化为完整工作流。
+
+![分镜表编辑](docs/storyboard-editor.png)
+
+### 分镜表：Markdown 自动识别、导入导出与逐镜编辑
+
+- `/storyboards` 列表 → `/storyboards/[id]` 编辑页；侧边栏与 Studio 顶栏均可进入。
+- **Markdown 自动识别**：带表头的分镜表格（中英文表头别名、时长格式、`<br>`、转义管道、汇总表忽略），以及「## 第一场 / ### 镜头 01：标题」+ `景别：… / 画面：…` 字段块、无 `#` 字段块、纯编号 H2 标题回退。无法识别时给出 warning，不编造镜头。
+- **导入 / 导出**：支持 `.md` / `.markdown` / `.json` / `.txt`；先“识别预览”再创建，导入始终新建、不覆盖已有分镜；可导出 Markdown 分镜表或携带人物/白模快照的 `.novaflow-storyboard.json`，JSON 再导入自动匹配/创建并按 `sourceId` 重映射。单次最多 80 镜。
+- **逐镜编辑**：镜号、场次、标题、景别、运镜、机位、时长、画面、台词、旁白、人物、白模、道具、音效、转场、提示词与备注；新增、复制、上移/下移、删除；1.3 秒自动保存、版本冲突提示；按分镜自动补全提示词，并实时预览最终注入的完整提示词。
+- 人物/白模按姓名或别名匹配；未匹配名称保留在镜头中并给出 warning，可在编辑器补绑。每个分镜表可关联一个工作流。
+
+### 人物定义：从素材库引用人物参考图
+
+![人物定义](docs/character-definitions.png)
+
+- `/characters`：姓名、别名、角色定位、身份/背景、外貌与服装特征、性格/表演气质、模型提示词、标识色与备注。
+- **参考图直接引用素材库图片**（最多 8 张，可设主参考图），不复制文件、不新增资产类型；素材仍由资产库统一管理。
+- **人物关系**：选择另一位人物 + 关系类型（搭档/朋友/恋人/亲属/对手/主从/同事/导师等）+ 说明；关系随人物定义一起进入生成提示词。
+- 删除人物会同步清理其他人物关系、白模站位与分镜引用，不影响素材文件。
+
+### 白模设计：俯视站位 + 机位 + 空间关系
+
+![白模设计器](docs/white-model-designer.png)
+
+- `/white-models`：在俯视舞台上从人物定义添加角色，直接拖动人物与相机，或输入数值调整位置、朝向（0° = 画面上方，顺时针）、姿态与注释；支持景别、机位角度、FOV、取景方向、道具与最多 12 位人物。
+- 按 Y 自动划分后景/中景/前景，自动推导画面左/中/右、朝向文字、米制坐标、两两相对位置与距离（例如「林夏 位于左侧，与周屿 左侧、略靠前，相距约 6.1m」）；弹窗内实时预览注入 prompt。
+- 可从素材库引用最多 6 张白模参考图（可设主参考图），填写场景/构图与白模风格提示词；删除白模自动解除分镜引用。
+
+### 视频生成如何引用人物与白模
+
+视频节点新增可选 `config` 字段（旧节点缺省等价于未启用，**不新增节点类型或端口**）：
+
+```json
+{
+  "characterIds": ["人物 UUID"],
+  "whiteModelId": "白模 UUID",
+  "referenceSource": "auto"
+}
+```
+
+- 正常模式检查器的「人物与白模」区位于视频字段最上方，面板保持 **400×720**：多选人物，选择白模（自动并入其站位上的角色），选择参考图策略。
+- Worker 调用视频模型前追加 prompt 块：人物身份/外貌/服装/性格、人物关系、白模机位/景别/FOV、人物站位（左/中/右 × 前景/中景/后景、坐标、朝向、姿态）与相对位置/距离。没有选中人物/白模的历史节点保持原行为。
+- **参考图策略**（模型仍只接收一张图）：`auto`（已连线图片 → 白模主参考图 → 第一位人物主参考图，保留已连线首帧优先）、`connected`（仅连线图）、`whiteModel`、`character`、`none`（仅提示词）。可选参考素材缺失时自动降级，不中断生成。
+- 白模站位上的人物会连同其人物定义一起注入；人物图/白模图仍可像以前一样作为普通图片输入连线。当前不支持多参考图拼接，`imageGen` 节点尚未接入人物/白模选择。
+
+### AI 助手：分镜成片（AI 助手独有）
+
+![AI 助手 · 分镜成片](docs/ai-storyboard-mode.png)
+
+| 能力 | 分镜表 / 人物 / 白模页面（手动） | AI 助手 |
+| --- | --- | --- |
+| Markdown 识别、导入导出、编辑分镜 | 支持 | 先读取同一解析器的结果 |
+| 人物定义、关系、白模站位 | 支持 | 读取当前人物/白模目录，可写入视频节点引用 |
+| 分镜内容 → 分镜表 + 工作流 | **不提供** | **独有**「分镜成片」或分镜编辑器的「AI 助手转成片」 |
+
+1. **入口**：在分镜编辑器点击「AI 助手转成片」（自动保存并打开 Studio 的 AI 面板，锁定「分镜成片」模式并载入该分镜表）；或在 Studio 的 AI 面板切到「分镜成片」，选择已有分镜表或粘贴 Markdown。
+2. **AI 补全**：先由确定性解析器识别镜头，再由 AI 为每个镜头生成视频提示词（保留镜号、顺序、人物与左右/前后/朝向关系，不把台词写成字幕）；**未配置 LLM 或 AI 失败时自动回退到本地提示词模板**，仍生成分镜表提案与可执行工作流。
+3. **生成工作流**：为每个镜头创建一个视频节点，汇总到一个显式 `sourceIndex` 的剪辑节点，再接到输出节点（`N+2` 节点 / `N+1` 边）；自动选用可用视频模型，没有则保留占位节点并 warning；最终提示词回填到镜头和节点。
+4. **同步落库**：消息顶部显示「AI 分镜表提案」；点击「应用方案 + 分镜表」时服务端先创建/更新分镜表（已有分镜来源会更新并关联当前工作流），再应用工作流；同轮多方案共享一份分镜表，重复/切换应用不会重复建表。应用后显示「打开分镜表」。
+5. 普通「工作流方案」模式也会读取当前人物定义与白模目录，可在生成的视频节点里设置 `characterIds` / `whiteModelId` / `referenceSource`。分镜成片不会自动运行工作流，仍需点击「运行」。
+
+服务端同样执行边界：`/api/storyboards`、`/api/characters`、`/api/white-models` 的写入接口只接受各自字段，不接受 `graph`；只有 `/api/workflows/[id]/agent/storyboard` 与 AI 方案应用链路可以执行分镜 → 分镜表 + 工作流转换。完整数据结构、API、Markdown 识别规则、Worker 注入与验证数据见 [分镜表、人物定义与白模设计](docs/preproduction.md)。
+
 ## 技术栈
 
 - Next.js 16 / React 19 / TypeScript
@@ -39,6 +108,7 @@
 - React Flow (`@xyflow/react`)
 - PostgreSQL 16
 - 独立 Node Worker + pg 队列
+- LangChain + 多家 LLM Provider（AI 助手）
 - ffmpeg / ffprobe
 - Docker Compose
 
@@ -68,6 +138,14 @@ pnpm desktop:dist
 > 自动更新：Windows 安装版会从 GitHub Releases 检查更新，支持后台下载、应用内进度显示、退出时自动安装，以及「关于与更新」页面手动检查。
 > 升级说明：`v1.5.7` 安装器会自动关闭旧实例，并使用 Windows 长路径前缀清理早期版本遗留的 `.pnpm` 目录，已实测 `1.4.2 → 1.5.7` 覆盖升级通过。只有在安装目录处于异常损坏状态、自动清理仍失败时，才需要先手动运行旧版 `Uninstall NovaFlow Studio.exe /S`。
 
+## macOS 桌面版
+
+[下载最新 macOS 版本](https://github.com/jxy162/novaflow-studio/releases/latest)，提供 x64 与 arm64 两种 `.dmg`（`NovaFlow-Studio-<version>-x64.dmg` / `-arm64.dmg`）。
+
+- 与 Windows 版共用同一套桌面运行时、界面与内置 Worker（PostgreSQL、ffmpeg/ffprobe）；单机单用户，无需 Docker。
+- 当前产物为 ad-hoc 签名、未公证；首次打开需在「系统设置 → 隐私与安全性」中放行。
+- `v1.11.0`：x64 DMG 约 318 MB、arm64 DMG 约 287 MB；macOS 构建、Mach-O 验签/架构检查与资产哈希见 [macOS DMG 构建与发布 handoff](docs/macos-dmg-build-handoff.md)。
+
 ## 快速开始
 
 环境要求：Docker Desktop 或 Docker Engine + Compose、Node.js 22+、pnpm 10+。
@@ -81,6 +159,8 @@ docker compose up -d --build
 `pnpm run setup` 会生成 `.env`，创建随机数据库密码、会话密钥、视频密钥加密密钥和管理员密码，并只在终端打印一次登录凭据。
 
 打开 `http://localhost:3000`，使用管理员用户名 `admin`（或 `ADMIN_EMAIL`）和生成的密码登录。注册页支持用户名 + 密码创建普通用户。
+
+已有实例升级到 v1.11.0：执行 `docker compose up -d --build`；启动时会自动应用 `0006_storyboards_characters.sql`（新增分镜表、人物定义与白模设计表），现有工作流、运行记录和资产不受影响。无需手动清库或重建数据卷。
 
 ### 重要：公网地址
 
@@ -144,12 +224,14 @@ docker compose up -d --force-recreate web worker
 - **图片输入**：本地上传、拖拽/剪贴板、资产库、公网 URL、Data URL/Base64；URL 可直用或导入资产库。
 - **图片生成**：文生图 / 图生图、模型服务、画幅、宽度、高度、seed 与批量生成。
 - **音频输入**：资产库音频或公网 URL，用于背景音乐、旁白与环境音。
-- **视频生成**：选择模型服务、模型 ID、时长、画幅、分辨率、seed，并可附加生成阶段运镜提示。
+- **视频生成**：选择模型服务、模型 ID、时长、画幅、分辨率、seed，并可附加生成阶段运镜提示；在「人物与白模」区引用人物定义、白模设计与参考图策略（`characterIds` / `whiteModelId` / `referenceSource`），Worker 会自动注入人物设定、关系与站位提示。
 - **视频剪辑**：进入独立全屏剪辑工作台，实时预览、拆分/复制/删除/重排片段，逐片段设置入点、出点、速度、音量、静音与转场，并配置画布、音轨、背景音乐与编码导出参数。
 - **运镜设计**：3D 预演台、机位关键帧、目标点、轨迹、FOV 与预设镜头运动。
 - **视频拼接**：手动配置画布、适配、转场、音轨、编码与音频参数，保留或混合原声并叠加背景音乐。
 - **视频抽帧**：按时间点输出 JPG。
 - **输出**：确定工作流最终产出并登记资产。
+
+> 分镜表、人物定义、白模设计是独立的前期设定资源，不增加节点类型或端口；通过视频节点引用参与生成。详见 [分镜表、人物定义与白模设计](docs/preproduction.md)。
 
 ## 架构
 
@@ -159,6 +241,7 @@ Browser
   ├── Next.js Web ─────── PostgreSQL
   │       │                  │
   │       ├── assets volume  ├── workflows / runs / events / assets
+  │       │                  ├── storyboards / characters / white_models
   │       │                  │
   │       └── signed file URLs
   │                          │
@@ -170,6 +253,8 @@ Browser
                              │
                     ffmpeg + persistent media volume
 ```
+
+v1.11.0 的 Web 端负责分镜解析/导入导出、人物与白模编辑、AI 助手（含分镜成片）；Worker 在调用视频模型前加载所选人物定义与白模站位，编译提示词并按 `referenceSource` 选择唯一参考图。AI 方案额外保存经过校验的 `storyboard` 提案，应用时同步落库。
 
 更完整的设计说明见 [架构文档](docs/architecture.md)。
 
@@ -214,7 +299,10 @@ pnpm dev:worker
 pnpm typecheck
 pnpm test
 pnpm build
+node scripts/smoke-desktop-runtime.mjs desktop/runtime
 ```
+
+v1.11.0：**28 个测试文件 / 315 个测试**通过；Windows NSIS 安装包、macOS x64 / arm64 DMG 均已构建验证；打包版完成分镜导入、AI 分镜成片、自动保存与检查器 E2E。详见 [v1.11.0 发布说明](docs/release-notes-v1.11.0.md) 与 [发布 handoff](docs/macos-dmg-build-handoff.md)。
 
 ## 生产部署建议
 
@@ -225,6 +313,17 @@ pnpm build
 - 如需对象存储或 OIDC/企业 SSO，可在现有 `users`、`assets` 和会话层上继续扩展。
 
 详见 [部署文档](docs/deployment.md) 与 [安全说明](SECURITY.md)。
+
+## 文档导航
+
+- [分镜表、人物定义与白模设计](docs/preproduction.md) — v1.11.0 前期设定、AI 分镜成片、Worker 注入与验证
+- [全屏剪辑工作台](docs/video-workbench.md) — 剪辑时间线、显式 `sourceIndex`、音轨与导出
+- [编辑体验：检查器、拖拽、运镜与批量节点](docs/editor-ux.md)
+- [工作流分享与导入](docs/workflow-sharing.md)
+- [Agent 能力：本地 MCP 与 Web AI 助手](docs/agent.md)
+- [模型接入与 Provider Profiles](docs/providers.md)
+- [架构](docs/architecture.md) · [部署](docs/deployment.md) · [桌面版](docs/desktop.md)
+- [v1.11.0 发布说明](docs/release-notes-v1.11.0.md) · [macOS DMG 构建与发布 handoff](docs/macos-dmg-build-handoff.md)
 
 ## License
 
