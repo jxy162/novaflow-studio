@@ -893,3 +893,49 @@ git add package.json pnpm-lock.yaml `
   - 失败运行诊断：`wait_for_run` 返回 `status=failed`、错误「图片输入节点尚未选择素材或填写 URL」、6 条事件；`get_run` 可读取。
 - Docker：默认 `novaflow` 栈重建为 `1.7.1`，`db`/`web`/`worker` 健康，`/api/health` 正常；Web 端 MCP 入口 `/api/mcp` 与 `/api/desktop/mcp` 仍返回 404。
 - `pnpm desktop:prepare` 在本地 Windows 上重新生成 runtime（含 MCP stdio bundle）并包含在 v1.7.1 安装包/解包目录中。
+
+## 15. v1.8.0 Studio 画布性能优化发布记录（2026-12-19）
+
+### 15.1 版本、提交与发布
+
+- 新版本号：`1.8.0`；`package.json`、macOS workflow 的 `VERSION`/`release_tag`、README 版本行、`docs/performance.md` 与 `docs/release-notes-v1.8.0.md` 已同步更新。
+- `0ba4646` `perf: optimize studio canvas rendering and node editing`：
+  - viewport 订阅隔离到 `FloatingNodePanelFrame`，平移/缩放不再重渲染整个 Studio；
+  - 拆分稳定动作 Context 与时间轴 Context，节点/时间轴/3D 预演/节点面板/MiniMap memo；
+  - `components/studio/timeline-derived.ts` 重写索引化时间轴派生并加入依赖签名缓存；
+  - 撤销/重做历史快照使用不可变数组切片替代逐次 `structuredClone`；
+  - 3D 运镜预览按需单帧渲染、可见性懒挂载/卸载、轨迹重建 45ms 去抖；
+  - 修复拖动节点后未标记 dirty、位置不自动保存的问题；
+  - 新增 `scripts/studio-perf-bench.mjs`、`tests/studio-timeline-derived.test.ts` 与 `docs/performance.md`。
+- Tag：`v1.8.0` → `0ba46465c07e6f69b453351bda1026ee9cd4d084`；Release ID：`488813374`，标题 `NovaFlow Studio v1.8.0`，最新正式版本（非 draft、非 prerelease）。
+- `v1.7.1`、`v1.7.0`、`v1.6.8` 等既有 Release 资产保持不变。
+
+### 15.2 最终构建与 CI
+
+- CI run：[50449633373](https://github.com/jxy162/novaflow-studio/actions/runs/50449633373)（head `0ba4646`），`verify` 与 `docker` 均成功。
+- macOS Workflow run：[50450249390](https://github.com/jxy162/novaflow-studio/actions/runs/50450249390)（attempt 1），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- x64 与 arm64 均通过 runtime Mach-O 验签/架构校验、Bundle 元数据、runtime smoke 与上传前后 Release 校验；Windows 三个资产在上传前后 `name`、`size`、`digest` 未变；Release 无 `latest-mac.yml`。
+
+### 15.3 v1.8.0 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.8.0.exe` | 203753494 | `54632d1b5d2a5e2a3a678411035aa2d14e5d2fad63cfaf298013a44340550929` |
+| `NovaFlow-Studio-Setup-1.8.0.exe.blockmap` | 212743 | `b22a0c8ae9fbec6682bcfac7bed2d80c3e4fdc58858f52185327499e099cf8eb` |
+| `latest.yml` | 359 | `35fdba24828fd53c2fcbd58b63fc210ebc04e22df834d828afea2e2ffe2d67a5` |
+| `NovaFlow-Studio-1.8.0-x64.dmg` | 317451196 | `56ebe218d996cf8cd9f50cc9e539dda1da2dc43f9cc7c72067839dedf4ad7d9c` |
+| `NovaFlow-Studio-1.8.0-arm64.dmg` | 286295448 | `61c8dfaab9f03995ffedcfd6b2abd51908a7e1899cbe0c4a158757750f4e06eb` |
+
+### 15.4 本地回归、性能基准与测试
+
+- `pnpm typecheck`、`pnpm test`（21 个测试文件、192 个测试）、`pnpm build`、`pnpm desktop:prepare`、`pnpm desktop:dist`：通过。
+- Windows：成功构建 `NovaFlow-Studio-Setup-1.8.0.exe` 及 blockmap/latest.yml；`release/win-unpacked` runtime smoke 通过；产物与 Release 资产 SHA256 一致。
+- 打包 v1.8.0 性能基准（144 节点/102 连接，含 6 相机/6 剪辑/6 拼接；见 `docs/performance.md` 与 `scripts/studio-perf-bench.mjs`）：
+  - 初始渲染 617ms（v1.7.1 基线约 5.2–7.4s）；2s 空闲 TaskDuration 78ms（基线约 2038–2067ms）；
+  - 40 次真实滚轮平移/缩放：平均帧间隔 9.0ms、p95 8.5ms、TaskDuration 309ms（基线 17–25ms / 2909–3260ms）；
+  - 提示词连续输入 40 字符：平均 16.69ms、p95 19.9ms、最大 20.1ms、>50ms 次数 0（基线 56–70ms / 40 次 >50ms）；
+  - 空闲堆内存 47MB（基线 101–116MB）；可见相机紧凑预览 2 个 canvas，其余 4 个离屏占位。
+- 300 节点/200 连接扩展基准（dev runtime）：初始渲染 1495ms、平移平均帧间隔 8.69ms、提示词输入平均 17.46ms/p95 24.3ms、无 >50ms 输入。
+- 打包 v1.8.0 相机回归：紧凑预览 canvas 217×149；完整舞台 canvas 挂载；播放/暂停、机位视图切换、OrbitControls 拖拽（截图变化）均通过；相机名称输入平均 14.0ms/p95 16.7ms，时长输入平均 18.0ms/p95 25.9ms，无 >50ms 输入。
+- 打包 v1.8.0 Studio 功能回归（真实 Electron/CDP）：提示词输入 → 自动保存落库（version 2）；撤销/重做正确恢复并持久化（version 3/4）；节点面板新增图片输入节点并切换检查器（version 5）；拖动新节点后位置写入（version 6）；无运行时异常。
+- Docker：默认 `novaflow` 栈重建为 `1.8.0`，`db`/`web`/`worker` 健康，`/api/health` 正常，Web 端 `/api/mcp` 与 `/api/desktop/mcp` 仍返回 404。
