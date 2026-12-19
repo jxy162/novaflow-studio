@@ -988,3 +988,65 @@ git add package.json pnpm-lock.yaml `
 - 打包 v1.9.0 **性能基准**（144 节点/102 连接）：初始渲染 **549ms**、2s 空闲 TaskDuration **71ms**、40 次真实平移/缩放 TaskDuration **183ms**（平均帧间隔 8.76ms / p95 8.5ms）、提示词输入 40 字符平均 **16.8ms** / p95 **19.1ms**、无 >50ms 输入、空闲堆内存 **36MB**；相对 v1.8.0 无回退。
 - Docker：默认 `novaflow` 栈重建为 `1.9.0`，`db`/`web`/`worker` 健康，`/api/health` 正常；`/api/mcp`、`/api/desktop/mcp` 仍 404；Web 端（非桌面）API 导出/导入 E2E 通过（导出 200、导入 201 且新 ID/3 节点，临时工作流随后删除）。
 - 文档：`docs/editor-ux.md`（编辑器空间/时间线/批量添加/验证数据）、`docs/workflow-sharing.md`（分享格式/API/限制/安全）、`docs/release-notes-v1.9.0.md`。
+
+## 17. v1.10.0 全屏剪辑工作台、拖拽遮挡修复与音轨对齐发布记录（2026-12-19）
+
+### 17.1 版本、提交与发布
+
+- 新版本号：`1.10.0`；`package.json`、`.github/workflows/build-macos.yml`（`VERSION` / `release_tag`）、README、`docs/editor-ux.md`、`docs/video-workbench.md` 与 `docs/release-notes-v1.10.0.md` 已同步更新。
+- `b1b81a40b14c588578c2e11e2495677cb319f096` `feat: add full-screen video workbench and fix studio drag occlusion`：
+  - 新增独立整页剪辑工作台 `/studio/[id]/edit/[nodeId]`（`components/studio/video-edit-workbench.tsx`、`video-edit-timeline.tsx`、`lib/video-workbench.ts`、`app/studio/[id]/edit/[nodeId]/page.tsx`）：项目媒体池、真实视频预览、播放/暂停/逐帧/循环/静音、V1/A1/A2 多轨、拖动排序、修剪/入出点/播放头分割/复制/删除/添加媒体、变速/音量/静音、转场、音轨/音乐、导出设置、撤销/重做、自动保存/冲突提示/只读、完成返回恢复节点；
+  - 时间线显式片段 `{id, sourceIndex, trimStart, trimEnd, speed, volume, muted}`：同源可拆分/复制/重放/省略，旧版位置映射兼容；`resolveClipSourceIndices()` 由界面与 Worker 共用，Worker 对重复源逐段 `-i`；
+  - 正常模式剪辑/拼接/运镜检查器恢复 400×720；节点拖动时检查器从 DOM 隐藏并在落点后重新避让；检查器按节点 key 重置；Delete/Backspace 在检查器、内嵌时间线、3D 预览与画布控件内被拦截；
+  - 修复初始 `fitView` 只量到部分节点的时序问题（节点内部测量延后 + 初次测量完成后再次 fit），`minZoom` 0.05；修复检查器头部挤压；窄屏半高底部浮层；紧凑剪辑预览可拖动；JSON 编辑器聚焦期间不被外部值重写；
+  - 运镜「全屏编辑」改为整屏固定面板（1466×924 下 1442×900、舞台 1397×873），进入时退出聚焦；Esc 在输入控件内也先收起全屏并失焦，再按 Esc 关闭；
+  - Worker 音轨与转场同计划：`concat` 原声按边界 overlap 做 `acrossfade`，`mix` 按片段起点 `adelay`，`first` 补齐静音，响度/淡入淡出后再裁到 `outputDuration`，修复转场下音频比画面长导致的容器时长偏差。
+  - 修复 `first` 模式创建未使用 a1..a3 音频输出导致 ffmpeg 未连接输出错误；只构建该模式实际消费的 a0，`concat`/`mix`/`first` 均实测成功。
+- Tag：`v1.10.0` → `b1b81a40b14c588578c2e11e2495677cb319f096`；Release ID：`489147246`，标题 `NovaFlow Studio v1.10.0`，最新正式版本（非 draft、非 prerelease）。
+- `v1.9.0` 及更早 Release 资产保持不变。
+
+### 17.2 最终构建与 CI
+
+- CI run：[50497922530](https://github.com/jxy162/novaflow-studio/actions/runs/50497922530)（head `b1b81a4`）：`verify` 与 `docker` 成功。
+- macOS Workflow run：[50498398736](https://github.com/jxy162/novaflow-studio/actions/runs/50498398736)（head `b1b81a4`，dispatch `release_tag=v1.10.0`）：待补最终状态。
+- Windows 本地构建：Next build 首次在 dev server/Electron 并行运行时 typecheck 堆内存不足；停止 dev 进程后以 `NODE_OPTIONS=--max-old-space-size=4096` 成功。Electron 默认下载在 GitHub 连接上停滞，最终用 `pnpm exec electron-builder --win nsis --config.electronDist=node_modules/electron/dist` 从本地同版本 Electron 45.7.0 分发打包（与默认下载内容一致）。
+- `scripts/smoke-desktop-runtime.mjs` 通过；最终 `release/win-unpacked` 启动健康，打包内 Worker 实际执行显式分段/转场/原声工作流成功。
+
+### 17.3 v1.10.0 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.10.0.exe` | 203998636 | `42112b5ae3a77d8dd84d79dbc0e4fe1f32c58d18d5b3308d39f895259c0a5b9e` |
+| `NovaFlow-Studio-Setup-1.10.0.exe.blockmap` | 212841 | `01af1f1b9155b544963f8f392c871b17cf66097c8a03b8df88ca7cbfea533c50` |
+| `latest.yml` | 362 | `adf9dc5c0689f3e7d21b0b316612a75ee8dc9e2d87bb91ef2878cef62a0df6e2` |
+| `NovaFlow-Studio-1.10.0-x64.dmg` | TBD | TBD |
+| `NovaFlow-Studio-1.10.0-arm64.dmg` | TBD | TBD |
+
+### 17.4 本地回归、UX E2E、Worker 集成与性能
+
+- `pnpm typecheck`、`pnpm test`（**26 个测试文件、296 个测试**）、`pnpm build`、`pnpm desktop:prepare`、Windows NSIS 打包通过；新增 `tests/video-workbench.test.ts` 22 个，`tests/timeline.test.ts` +4，`tests/studio-timeline-derived.test.ts` +3。
+- 打包 v1.10.0 **Studio 拖拽/检查器 E2E**（真实 Electron + CDP；4 节点工作流；1466×924 视口）：
+  - 正常剪辑检查器 400×720；头部两行布局，标题/ID 与按钮无重叠；fitView `scale(1)` 全部入镜；
+  - 拖动选中节点：开始拖动后 `[role=dialog]` 从 DOM 消失，节点 x=727→827；松手后检查器出现在节点左侧 x=409、宽 400（右缘 809，与节点左缘 827 留 18px），不相交；新节点位置落库（version 递增）；
+  - 在检查器时间线内按 Delete、Backspace：节点数 4、编辑节点及连线保留；
+  - 14 节点纵长工作流（真实桌面资料）初始 fit `scale(0.264)`，全部节点完整入镜；缩放按钮正常；
+  - 运镜节点：正常 400×720、舞台 355×222；全屏面板 1442×900、3D 舞台 1397×873；输入框聚焦时 Esc → 收起 400×720、`activeElement=BODY`、遮罩消失；再 Esc → 对话框关闭、选区清空。
+- 打包 v1.10.0 **全屏剪辑工作台 E2E**（临时 userData：2 段 4s/3s 真实资产）：
+  - 布局：监视器 934×582、时间线 934×288、媒体池 2 项；初始为旧版 2 段位置映射；
+  - 真实播放：点击播放 1.2s 后 `aria-pressed=true`、时码 `00:00:01:04`、活动视频 currentTime≈1.15s、readyState 4；暂停后停止；
+  - 拖拽修剪：首段 4.0s → 3.5s（落库 `trimEnd: 3.505`、`sourceIndex: 0`）；总时长 7.0→6.5s；
+  - 标尺定位 1.998s → 分割：2→3 段（1.998s / 1.507s / 3.0s），前后段共用 `sourceIndex: 0`，新 ID；选中后半段；
+  - 复制 3→4、删除回 3、撤销回 4；把片段 B 从第 4 位拖到第 2 位；2× 变速使 B 3.0→1.5s；媒体池添加 B 4→5、撤销回 4；全程自动保存到显式 `clips`；
+  - 转场改为淡入淡出 0.4s：时间线总长 6.5s → 预计成片 5.3s（序列/导出页一致显示）；
+  - 键盘：空格播放/暂停、→ 逐帧、Delete 删片段、Ctrl+Z 恢复均通过；
+  - 完成返回 `/studio/[id]?node=edit-main`，节点保持选中、检查器打开，fit 视图正常。
+- 打包 v1.10.0 **Worker 集成（真实 ffmpeg + ffprobe）**：
+  - 显式分段无转场：4 段（同源拆 2 段 + 重复 1 次 + 另一源）`audioMode=none` 输出 6.000s；0.4s 淡入淡出输出 4.792s（24fps 115 帧）；
+  - 转场 + 原声（打包工作台最终状态：4 段、`audioMode=concat`、淡入淡出 0.4s、2× 片段）：修复前音轨 6.600s 把容器拉长（视频 5.333984s）；修复后视频 5.333984s（128 帧）、音频 5.312s、容器 **5.334s**，与工作台预计 5.3s 一致，ffprobe 流起始时间均为 0。
+  - `audioMode=mix` 与 `audioMode=first` 在同一时间线均输出 **5.334s**；`first` 首次复测报 ffmpeg 未连接输出错误，改为仅生成实际消费的音频链后通过。
+- 打包 v1.10.0 **性能基准**（144 节点/102 连接，`scripts/studio-perf-bench.mjs packaged`，两次）：
+  - 初始渲染 **348 / 355 ms**（v1.9.0：549ms）；2s 空闲 TaskDuration **80 / 78 ms**、long tasks 0；提示词 40 字符平均 **16.6 / 17.0 ms**、p95 **19.1 / 21.6 ms**、>50ms 0；堆内存 **44 / 47 MB**；
+  - 平移/缩放 TaskDuration **524 / 566 ms**（v1.9.0：183ms），平均帧间隔 11.12 / 11.26ms、p95 8.40 / 8.50ms、2 个 long task（~153/101、164/99ms）。原因：v1.9 的初始 fitView 因节点提前上报尺寸而未生效（从 scale=1 起缩放，40 次滚轮很快达到 maxZoom，多数事件无实际重绘）；v1.10 修复后从约 0.19 的完整入镜比例起缩放，40 次滚轮都触发真实重绘。尚未对低缩放起点的重绘做额外优化，记录为已知性能回退点；其余指标均优于或持平 v1.9。
+- Docker：默认 `novaflow` 栈重新构建并重建为 **1.10.0**（web/worker 镜像内 `package.json` 均为 1.10.0），`db`/`web`/`worker` 健康，`/api/health` 200；Web `/api/mcp`、`/api/desktop/mcp` 仍 404。
+- 临时测试数据：开发阶段使用的真实桌面资料中临时测试工作流与 2 个临时资产已删除，演示工作流 `edit-final` 的片段/位置恢复原值；打包验收使用 `%TEMP%\novaflow-v110-pack` 独立 `--user-data-dir`（不污染日常资料）。
+- 文档：`docs/video-workbench.md`（工作台/数据结构/边界/验证）、`docs/editor-ux.md`（检查器/拖拽/相机/批量节点/验证）、`docs/release-notes-v1.10.0.md`、本文件 §17。

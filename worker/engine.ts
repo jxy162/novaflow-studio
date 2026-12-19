@@ -521,7 +521,11 @@ async function renderTimeline(
   if (wantsAudio) {
     let currentAudio = "acat";
     if (audioMode !== "none") {
-      for (let index = 0; index < clipData.length; index += 1) {
+      // `first` only consumes clip 0's audio. Creating unused [a1]… pads
+      // makes ffmpeg reject the whole filter graph as having unconnected
+      // outputs, so only build the audio sources the chosen mode consumes.
+      const audioSourceCount = audioMode === "first" ? 1 : clipData.length;
+      for (let index = 0; index < audioSourceCount; index += 1) {
         const clip = clipData[index];
         if (clip.probe.hasAudio && !clip.muted) {
           const tempo = atempoFilter(clip.speed);
