@@ -939,3 +939,52 @@ git add package.json pnpm-lock.yaml `
 - 打包 v1.8.0 相机回归：紧凑预览 canvas 217×149；完整舞台 canvas 挂载；播放/暂停、机位视图切换、OrbitControls 拖拽（截图变化）均通过；相机名称输入平均 14.0ms/p95 16.7ms，时长输入平均 18.0ms/p95 25.9ms，无 >50ms 输入。
 - 打包 v1.8.0 Studio 功能回归（真实 Electron/CDP）：提示词输入 → 自动保存落库（version 2）；撤销/重做正确恢复并持久化（version 3/4）；节点面板新增图片输入节点并切换检查器（version 5）；拖动新节点后位置写入（version 6）；无运行时异常。
 - Docker：默认 `novaflow` 栈重建为 `1.8.0`，`db`/`web`/`worker` 健康，`/api/health` 正常，Web 端 `/api/mcp` 与 `/api/desktop/mcp` 仍返回 404。
+
+## 16. v1.9.0 剪辑/运镜编辑空间、工作流分享与自定义批量添加节点发布记录（2026-12-19）
+
+### 16.1 版本、提交与发布
+
+- 新版本号：`1.9.0`；`package.json`、macOS workflow 的 `VERSION`/`release_tag`、README、`docs/editor-ux.md`、`docs/workflow-sharing.md` 与 `docs/release-notes-v1.9.0.md` 已同步更新。
+- `76c8571` `feat: expand timeline/camera editors and add workflow sharing + custom batch nodes`：
+  - 剪辑/拼接节点检查器 980px 宽 + 全屏编辑（1226×842），运镜节点 820px 宽 + 全屏编辑；时间线置顶、轨道 72px、修剪手柄 14px、100%–600% 时间线缩放与横向滚动；修复宽面板下检查器未铺满宽度及全屏 Esc 被 React Flow 提前清空选区的问题；
+  - 工作流分享格式 `novaflow.workflow` v1（素材只带元数据清单）：`lib/workflow-sharing.ts`、导出/导入 API、导入对话框（文件/拖拽/粘贴、预览、错误详情、旧版兼容、缺失素材 warning）、Studio 与 Projects 入口；
+  - 自定义批量添加节点对话框（11 类动态读取、数量 1–50/总计 200、每类初始内容、网格排布、历史/选中/自动保存）；
+  - 新增 `tests/workflow-sharing.test.ts`（23）、`tests/workflow-share-routes.test.ts`（16）、`tests/workflow-service-sharing.test.ts`（2）、`tests/studio-batch-nodes.test.ts`（34）。
+- Tag：`v1.9.0` → `76c8571308583d0dc83ee4f25cab4d6558849ff3`；Release ID：`488961755`，标题 `NovaFlow Studio v1.9.0`，最新正式版本（非 draft、非 prerelease）。
+- `v1.8.0` 及更早 Release 资产保持不变。
+
+### 16.2 最终构建与 CI
+
+- CI run：[50472048831](https://github.com/jxy162/novaflow-studio/actions/runs/50472048831)（head `76c8571`），`verify` 与 `docker` 均成功。
+- macOS Workflow run：[50472652328](https://github.com/jxy162/novaflow-studio/actions/runs/50472652328)（attempt 1），`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功。
+- x64 与 arm64 均通过 runtime Mach-O 验签/架构校验、Bundle 元数据、runtime smoke 与上传前后 Release 校验；Windows 三个资产在上传前后 `name`、`size`、`digest` 未变；Release 无 `latest-mac.yml`。
+
+### 16.3 v1.9.0 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.9.0.exe` | 203829828 | `1dcd67825269f639c356474e4e439477365943e27047044b4d0dc7eb4fe349a6` |
+| `NovaFlow-Studio-Setup-1.9.0.exe.blockmap` | 212852 | `7176e4de07d8958ece7ef7289ad06137aa5c3b47e35386a73a98de8998bcf7c8` |
+| `latest.yml` | 359 | `f118830797685e13a1e7de3fe752329318a513930405d0d11c7b44cef72d5d68` |
+| `NovaFlow-Studio-1.9.0-x64.dmg` | 317540752 | `c9d906803a7d6661f894b838730f5aa3d56c70d3ca87cccebf5026b8fbeab771` |
+| `NovaFlow-Studio-1.9.0-arm64.dmg` | 286360778 | `6d5ab5c3f9ed4aadee1a3da45dfe7d6c1b26ee8fdcb69d2d040091e211c1abdc` |
+
+### 16.4 本地回归、UX E2E 与性能基准
+
+- `pnpm typecheck`、`pnpm test`（**25 个测试文件、267 个测试**）、`pnpm build`、`pnpm desktop:prepare`、`pnpm desktop:dist`：通过。
+- Windows：成功构建 `NovaFlow-Studio-Setup-1.9.0.exe` 及 blockmap/latest.yml；`release/win-unpacked` runtime smoke 通过；产物 SHA256 与 Release 资产一致。
+- 打包 v1.9.0 **编辑体验 E2E**（真实 Electron + CDP，主画布 1250×866）：
+  - 剪辑节点默认检查器 980×834，时间线轨道 72px；放大 250% 内容宽 2278px（容器 911px）并可横向滚动；重置回 100%；
+  - 真实指针拖动修剪：片段时间 5.000s → 4.526s；键盘微调入点 0 → 0.1s；均自动保存落库；
+  - 剪辑全屏编辑 1226×842；Esc 收起回 980px 宽面板；
+  - 运镜节点默认 820×834，舞台画布 775×485；全屏 1226×842，舞台画布 1181×738；Esc 收起、再次 Esc 关闭；
+  - 无运行时异常。
+- 打包 v1.9.0 **分享 / 批量添加 E2E**：
+  - API 导出 200（`format=novaflow.workflow`，版本 1，节点 3/连接 2，Content-Disposition 正确）；API 导入 201 创建新 ID；旧版 `{name,version,graph}` 导入 201；非法 formatVersion → 400 详情；缺失素材 → 201 + warning；
+  - Studio 导出按钮下载 `.novaflow.json`（3 节点）；Studio 导入对话框粘贴 JSON → 预览 → 改名为「Studio 导入 E2E」→ 跳转新工作流；非法 JSON 显示可读错误且不显示预览；
+  - 批量添加对话框动态显示 11 类（22 个 card/button testid）；选择 3 个文本提示（前缀「分镜」+ 初始内容）+ 2 个视频生成，一次加入 5 个节点、标签「分镜 1/2/3」与内容均正确写入并自动保存；
+  - Projects 页导入按钮打开对话框；列表视图显示 5 个导出按钮；
+  - 无运行时异常。
+- 打包 v1.9.0 **性能基准**（144 节点/102 连接）：初始渲染 **549ms**、2s 空闲 TaskDuration **71ms**、40 次真实平移/缩放 TaskDuration **183ms**（平均帧间隔 8.76ms / p95 8.5ms）、提示词输入 40 字符平均 **16.8ms** / p95 **19.1ms**、无 >50ms 输入、空闲堆内存 **36MB**；相对 v1.8.0 无回退。
+- Docker：默认 `novaflow` 栈重建为 `1.9.0`，`db`/`web`/`worker` 健康，`/api/health` 正常；`/api/mcp`、`/api/desktop/mcp` 仍 404；Web 端（非桌面）API 导出/导入 E2E 通过（导出 200、导入 201 且新 ID/3 节点，临时工作流随后删除）。
+- 文档：`docs/editor-ux.md`（编辑器空间/时间线/批量添加/验证数据）、`docs/workflow-sharing.md`（分享格式/API/限制/安全）、`docs/release-notes-v1.9.0.md`。

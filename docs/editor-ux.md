@@ -63,5 +63,5 @@ Studio 左侧节点面板顶部新增 **「自定义添加节点…」** 按钮�
 | 运镜全屏编辑 | 舞台画布 1181×738；Esc 收起、再次 Esc 关闭 |
 | 批量添加 | 3 个文本提示（前缀「分镜」+ 内容）+ 2 个视频生成，一次加入 5 个节点并落库 |
 | 导出/导入 | 导出下载 `.novaflow.json`；Studio 导入为新工作流；旧版格式兼容；非法版本显示错误；缺失素材 warning 返回 |
-| 性能回归 | 144 节点初始渲染 590ms、2s 空闲 TaskDuration 71ms、平移 TaskDuration 192ms、提示词输入平均 16.6ms / p95 17.1ms，无 >50ms 输入 |
+| 性能回归（打包 v1.9.0） | 144 节点初始渲染 549ms、2s 空闲 TaskDuration 71ms、平移 TaskDuration 183ms、提示词输入平均 16.8ms / p95 19.1ms，无 >50ms 输入 |
 | 测试 | 25 个测试文件 / 267 个测试通过（新增 sharing 23、share-routes 16、workflow-service-sharing 2、batch-nodes 34） |
