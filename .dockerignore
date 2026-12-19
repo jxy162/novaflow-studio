@@ -1,4 +1,4 @@
-﻿node_modules
+node_modules
 .next
 dist
 .git
@@ -12,3 +12,5 @@ README.md
 
 release
 desktop/runtime
+.tmp-*
+marketing

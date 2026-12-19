@@ -1050,3 +1050,59 @@ git add package.json pnpm-lock.yaml `
 - Docker：默认 `novaflow` 栈重新构建并重建为 **1.10.0**（web/worker 镜像内 `package.json` 均为 1.10.0），`db`/`web`/`worker` 健康，`/api/health` 200；Web `/api/mcp`、`/api/desktop/mcp` 仍 404。
 - 临时测试数据：开发阶段使用的真实桌面资料中临时测试工作流与 2 个临时资产已删除，演示工作流 `edit-final` 的片段/位置恢复原值；打包验收使用 `%TEMP%\novaflow-v110-pack` 独立 `--user-data-dir`（不污染日常资料）。
 - 文档：`docs/video-workbench.md`（工作台/数据结构/边界/验证）、`docs/editor-ux.md`（检查器/拖拽/相机/批量节点/验证）、`docs/release-notes-v1.10.0.md`、本文件 §17。
+
+## 18. v1.11.0 分镜表、人物定义、白模设计与 AI 分镜成片发布记录（2026-12-19）
+
+### 18.1 代码与发布信息
+
+- 功能提交：`a0de7167390f6bcce4d0de215ec66ac9fc17704b` `feat: add storyboards, character blocking and AI storyboard workflow`（47 files，+8182/-78）。
+- Tag：`v1.11.0` → `a0de7167390f6bcce4d0de215ec66ac9fc17704b`。
+- Release ID：`489213138`，[NovaFlow Studio v1.11.0](https://github.com/jxy162/novaflow-studio/releases/tag/v1.11.0)，最新正式版本（非 draft、非 prerelease、`make_latest`），共 **5 个资产**（Windows 3 + macOS 2，无 `latest-mac.yml`）。
+- CI run：[50506510497](https://github.com/jxy162/novaflow-studio/actions/runs/50506510497)（head `a0de716`）：`verify`、`docker` 成功。
+- macOS Workflow run：[50506659868](https://github.com/jxy162/novaflow-studio/actions/runs/50506659868)（head `a0de716`，dispatch `release_tag=v1.11.0`）：`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功；x64/arm64 均通过 runtime Mach-O 验签/架构、Bundle 元数据、runtime smoke、上传前后 Windows 资产校验。
+- Windows 打包：`pnpm desktop:prepare`（Next build + tsup + desktop runtime + MCP bridge）→ `pnpm exec electron-builder --win nsis --config.electronDist=node_modules/electron/dist`；`scripts/smoke-desktop-runtime.mjs desktop/runtime` 通过（含 0006 迁移、Web health、Worker 启动）。
+- 文档：新增 `docs/preproduction.md`、`docs/release-notes-v1.11.0.md`、`docs/storyboard-editor.png`、`docs/white-model-designer.png`、`docs/ai-storyboard-mode.png`、`docs/character-definitions.png`；更新 `docs/agent.md`、`README.md` 能力条目（README 仅提交本项目 hunk，用户原有未提交的 marketing 链接/截图与 `marketing/` 未纳入）。
+
+### 18.2 本次主要内容
+
+- **分镜表**（`/storyboards`、`/storyboards/[id]`）：Markdown 表格/标题字段块/编号回退自动识别；识别预览、导入/导出 Markdown 与携带人物/白模快照的 JSON 分镜包；逐镜编辑、自动保存、乐观锁冲突提示、新增/复制/删除/排序、自动补全提示词和实际注入预览。
+- **人物定义**（`/characters`）：外貌/服装/性格/身份/提示词、从素材库引用 8 张参考图（主参考图）、人物关系；删除时清理关系、白模站位与分镜引用。
+- **白模设计**（`/white-models`）：俯视舞台拖拽人物/相机、朝向、姿态、景深、机位/FOV、素材库参考图；自动推导画面左右、前景/中景/后景、相对位置与距离。
+- **视频生成注入**：`video.config` 新增 `characterIds`、`whiteModelId`、`referenceSource`；Worker 追加人物设定、人物关系、白模机位/站位/相对位置，按 `auto/connected/whiteModel/character/none` 选择唯一参考图；旧节点保持空上下文。
+- **AI 助手**：普通方案模式可读取人物/白模目录并在节点中引用；新增 AI 独有的「分镜成片」模式（`POST /api/workflows/[id]/agent/storyboard` + AI 面板/分镜编辑器入口），解析分镜、AI 补全提示词（无模型/失败回退本地模板）、生成逐镜视频 → 显式 `sourceIndex` 剪辑 → 输出，并在应用方案时由服务端同步创建/更新分镜表。
+- 新迁移 `db/0006_storyboards_characters.sql`：`storyboards`、`characters`、`white_models` 及 `agent_solutions.storyboard*`；已应用到本地 Docker 数据库（`[migrate] applied 0006_storyboards_characters.sql`）。未改旧迁移文件。
+
+### 18.3 验证与运行数据
+
+- `pnpm typecheck`、`pnpm test`：**28 个测试文件 / 315 个测试**全部通过；新增 `tests/storyboard-markdown.test.ts` 12、`tests/storyboard-workflow.test.ts` 7，既有 27 个文件测试未修改且全部通过。
+- 开发环境真实 Postgres API E2E：
+  - 3 张素材 → 2 人物（关系 1）→ 1 白模（2 站位）→ Markdown 3 镜解析/导入 → MD/JSON 导出 → JSON 再导入（匹配同名人物/白模，无重复创建）→ 关联工作流 → AI 分镜成片（本地回退）→ 应用：工作流 v3→v4（5 节点/4 边），分镜 v11→v12、`source_format=ai`、prompt/videoNodeId 回填；同轮多方案不重复建表，重复应用幂等。
+  - 本地 OpenAI 兼容 mock LLM：3/3 镜头返回 `AI-ENHANCED` 提示词，`enhancedShots=3`，模型信息与 usage 入库，无回退 warning；应用后分镜 v12→v13、prompt 全部增强。
+  - 本地 mock 视频 provider + 新源码 Worker：单镜头视频运行成功；请求 prompt 实际包含「人物设定」「人物关系」「白模站位与空间关系」、中景/平视/FOV、画面左侧/右侧与相对位置；`image_url` 为白模主参考图 `data:image/png;base64,...`（30282 字符），确认 `referenceSource=auto` 在无连线图时选择白模参考图。
+  - 删除级联：删除周屿 → 林夏关系 1→0、白模站位 2→1、分镜人物引用 2/2/1→1/1/1；删除白模 → 分镜 `whiteModelId` 全清空。
+- 开发环境 Edge headless UI E2E：分镜导入预览/创建；编辑器改描述自动保存、添加/删除镜头、人物开关、自动补全提示词；白模拖动人物 (25,70)→(16.3,63.5) 落库；人物编辑性格保存；从分镜编辑器进入 AI 助手分镜成片、提案、应用、打开分镜表；视频节点 400×720 检查器人物/白模多选与开关落库。
+- 打包 v1.11.0（`release/win-unpacked/NovaFlow Studio.exe`，独立 `--user-data-dir=%TEMP%\novaflow-v111-pack`，不污染日常资料）：
+  - 干净演示数据：2 人物（林夏/周屿，1 条关系）、1 白模（天台对峙，2 站位）、3 镜分镜表；从分镜编辑器进入 AI 助手「分镜成片」→ 应用后工作流 v1→v2（5 节点/4 边）、分镜 v2→v3、`sourceFormat=ai`，3 镜 prompt 与 `videoNodeId` 回填；
+  - 分镜编辑器自动保存 v3→v4；视频节点检查器 400×720，显示 2 人物选中且白模 `天台对峙` 选中并落库；
+  - `desktop/runtime/dist/worker/index.js` 含 `loadCharacterGenerationContext` 与 `referenceSource` 注入代码；内嵌 Worker 启动/健康正常。桌面版默认 `ALLOW_PRIVATE_EGRESS=false`，所以打包环境无法直连本地 mock 视频 provider 做真实请求；真实 Worker 注入+参考图端到端由同源码 dev Worker 验证，打包版由 bundle 检查与启动 smoke 覆盖。
+  - 打包版文档截图：`storyboard-editor.png`（1900×1050，宽屏详情并排）、`white-model-designer.png`、`ai-storyboard-mode.png`、`character-definitions.png`（1500×950）。
+- Docker：`docker compose up -d --build` 重建默认 `novaflow` 栈为 **1.11.0**（web/worker 内 `package.json` 均 1.11.0）；`db`/`web`/`worker` healthy，`/api/health` 200；通过 Docker Web 验证 `/api/storyboards`、`/api/characters`、`/api/white-models` 为空（清理后）且 `/api/storyboards/parse` 能解析 Markdown。`.dockerignore` 增加 `.tmp-*`、`marketing`，避免临时 profile 与宣传素材进入 Docker 构建上下文。
+- 清理：真实 Docker DB 中本轮全部 `[E2E 1.11]` 分镜表/人物/白模/工作流/Provider/LLM profile、`E2E-1.11-*` 素材与运行记录已删除并逐项断言为 0；临时 dev 数据目录、`%TEMP%\novaflow-v111-pack`、本地 mock 服务、dev server、worker、DB proxy 均已停止/删除。
+
+### 18.4 v1.11.0 Release 最终资产
+
+| 资产 | 大小（bytes） | SHA256 |
+| --- | ---: | --- |
+| `NovaFlow-Studio-Setup-1.11.0.exe` | 204576606 | `82afa49d7c4355e9306c8a0a1cf08fad987a1290cc417a278af69745e7e32ba9` |
+| `NovaFlow-Studio-Setup-1.11.0.exe.blockmap` | 213515 | `de8cbb44c9d263a8edb8bfd2dd17de92ab1e8ef90c16eab543ef474799400e0f` |
+| `latest.yml` | 362 | `92d5c0cb82af8d3512a865d2a5c55c51aa081ab49a2544f364536a2c20570273` |
+| `NovaFlow-Studio-1.11.0-x64.dmg` | 318291211 | `74626abf5791ed5fc8981cc3163ae8f824d96935d4c0a7b4252e2f6d8f0d28a3` |
+| `NovaFlow-Studio-1.11.0-arm64.dmg` | 287098641 | `a5085408839e8ba835abe79b359e5ac60455ee596e57afb6edfac577450dbab2` |
+
+### 18.5 已知边界与说明
+
+- 分镜表/人物/白模库以创建者为所有者；`.novaflow.json` 分享仍为 v1，不内嵌这些定义；分镜 JSON 包携带快照，可跨实例迁移人物/白模（素材文件需另行携带）。团队协作者运行共享工作流时，解析不到他人私有引用则按空上下文降级。
+- 白模设计为俯视摆位/机位设计与自然语言空间推导，不是 3D 渲染器；不自动生成白模参考图。生成节点仍只支持一张参考图，`imageGen` 未接入人物/白模选择；预览不模拟参考图注入/转场/混音/编码。
+- 分镜成片在无 LLM 或 AI 调用失败时使用本地提示词模板回退（回复/ warning 明确说明）；普通工作流方案仍要求配置 AI 模型。不自动执行工作流。
+- 本版未重跑 v1.10 的 144 节点 Studio 性能基准；已验证新旧功能界面、检查器 400×720、自动保存和 Worker 注入无交互/功能回退。v1.10 的平移/缩放性能回退点（修复 fitView 后基准约 524–566ms）仍记录在 §17.4。
+- macOS 产物继续使用 ad-hoc 签名、未公证；首次打开需按既有说明在「隐私与安全性」中放行。发布与运行期间发生过一次 DSH 崩溃及 Docker Desktop 重启；所有验证均在恢复后重新执行，数据未受影响。
