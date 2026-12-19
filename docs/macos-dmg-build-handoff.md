@@ -1001,14 +1001,14 @@ git add package.json pnpm-lock.yaml `
   - 修复初始 `fitView` 只量到部分节点的时序问题（节点内部测量延后 + 初次测量完成后再次 fit），`minZoom` 0.05；修复检查器头部挤压；窄屏半高底部浮层；紧凑剪辑预览可拖动；JSON 编辑器聚焦期间不被外部值重写；
   - 运镜「全屏编辑」改为整屏固定面板（1466×924 下 1442×900、舞台 1397×873），进入时退出聚焦；Esc 在输入控件内也先收起全屏并失焦，再按 Esc 关闭；
   - Worker 音轨与转场同计划：`concat` 原声按边界 overlap 做 `acrossfade`，`mix` 按片段起点 `adelay`，`first` 补齐静音，响度/淡入淡出后再裁到 `outputDuration`，修复转场下音频比画面长导致的容器时长偏差。
-  - 修复 `first` 模式创建未使用 a1..a3 音频输出导致 ffmpeg 未连接输出错误；只构建该模式实际消费的 a0，`concat`/`mix`/`first` 均实测成功。
-- Tag：`v1.10.0` → `b1b81a40b14c588578c2e11e2495677cb319f096`；Release ID：`489147246`，标题 `NovaFlow Studio v1.10.0`，最新正式版本（非 draft、非 prerelease）。
+- `215e48f21b3974c9c3a24048948041a3438df772` `fix: align transition audio modes and harden workbench`：修复 `first` 模式创建未使用 a1..a3 音频输出导致 ffmpeg 未连接输出错误；只构建该模式实际消费的 a0，`concat`/`mix`/`first` 均实测成功；同步更新 handoff 与发布验证记录。
+- Tag：`v1.10.0` → `215e48f21b3974c9c3a24048948041a3438df772`；Release ID：`489147246`，标题 `NovaFlow Studio v1.10.0`，最新正式版本（非 draft、非 prerelease）。
 - `v1.9.0` 及更早 Release 资产保持不变。
 
 ### 17.2 最终构建与 CI
 
-- CI run：[50497922530](https://github.com/jxy162/novaflow-studio/actions/runs/50497922530)（head `b1b81a4`）：`verify` 与 `docker` 成功。
-- macOS Workflow run：[50498398736](https://github.com/jxy162/novaflow-studio/actions/runs/50498398736)（head `b1b81a4`，dispatch `release_tag=v1.10.0`）：待补最终状态。
+- CI run：[50497922530](https://github.com/jxy162/novaflow-studio/actions/runs/50497922530)（head `b1b81a4`）与 [50498827792](https://github.com/jxy162/novaflow-studio/actions/runs/50498827792)（head `215e48f`）：`verify` 与 `docker` 均成功。
+- macOS Workflow run：[50499908033](https://github.com/jxy162/novaflow-studio/actions/runs/50499908033)（head `215e48f`，dispatch `release_tag=v1.10.0`，attempt 1）：`Build x64`、`Build arm64`、`Upload DMGs to release` 全部成功；x64/arm64 均通过 runtime Mach-O 验签/架构校验、Bundle 元数据、runtime smoke 与上传前后 Release 校验，Windows 三个资产在上传前后 `name`/`size`/`digest` 未变，Release 无 `latest-mac.yml`。此前 `50498850759` 两个构建 job 成功，但上传步骤因发布验证期间 Windows 资产正被替换而在快照步骤失败；`50498398736` 因 tag 前移到 `215e48f` 已取消。
 - Windows 本地构建：Next build 首次在 dev server/Electron 并行运行时 typecheck 堆内存不足；停止 dev 进程后以 `NODE_OPTIONS=--max-old-space-size=4096` 成功。Electron 默认下载在 GitHub 连接上停滞，最终用 `pnpm exec electron-builder --win nsis --config.electronDist=node_modules/electron/dist` 从本地同版本 Electron 45.7.0 分发打包（与默认下载内容一致）。
 - `scripts/smoke-desktop-runtime.mjs` 通过；最终 `release/win-unpacked` 启动健康，打包内 Worker 实际执行显式分段/转场/原声工作流成功。
 
@@ -1019,8 +1019,8 @@ git add package.json pnpm-lock.yaml `
 | `NovaFlow-Studio-Setup-1.10.0.exe` | 203998636 | `42112b5ae3a77d8dd84d79dbc0e4fe1f32c58d18d5b3308d39f895259c0a5b9e` |
 | `NovaFlow-Studio-Setup-1.10.0.exe.blockmap` | 212841 | `01af1f1b9155b544963f8f392c871b17cf66097c8a03b8df88ca7cbfea533c50` |
 | `latest.yml` | 362 | `adf9dc5c0689f3e7d21b0b316612a75ee8dc9e2d87bb91ef2878cef62a0df6e2` |
-| `NovaFlow-Studio-1.10.0-x64.dmg` | TBD | TBD |
-| `NovaFlow-Studio-1.10.0-arm64.dmg` | TBD | TBD |
+| `NovaFlow-Studio-1.10.0-x64.dmg` | 317614887 | `44cb085ab48117f95004fd96c93c39da409b254e65941643c2eae74304889dff` |
+| `NovaFlow-Studio-1.10.0-arm64.dmg` | 286460514 | `4740f48357e15f5cb541db1b5b733e5469310d6c1791b177568126b548479be3` |
 
 ### 17.4 本地回归、UX E2E、Worker 集成与性能
 
