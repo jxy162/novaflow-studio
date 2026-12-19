@@ -88,6 +88,13 @@ MCP 资源包括 `novaflow://node-catalog`、`novaflow://workflows/{workflowId}`
 5. 点击「应用此方案」后，方案 graph 才写入当前画布（进入撤销栈并自动保存），同时记录方案为 `applied`。生成阶段不会修改工作流、不会启动任务。
 6. 对话与方案持久化在当前工作流/用户下，可通过「历史对话」继续或点击「新对话」重新开始。
 
+### 人物/白模上下文与分镜成片（v1.11.0）
+
+- 系统提示词会附上当前用户的人物定义与白模设计目录（ID、定位、外貌、关系、站位摘要）。助手生成 `video` 节点时可在 config 中写入 `characterIds`、`whiteModelId`、`referenceSource`，由 Worker 在生成前注入人物设定、关系、白模机位与相对位置；助手不能编造 ID，也不会直接修改人物/白模库。
+- AI 面板新增「分镜成片」模式（AI 助手独有）：选择已有分镜表或粘贴 Markdown，AI 先解析镜头并补全每镜提示词，再确定性地生成「逐镜头视频节点 → 显式 `sourceIndex` 剪辑节点 → 输出」。未配置 AI 模型或调用失败时回退到本地提示词模板，仍可生成工作流。
+- 应用分镜方案时，服务端会先同步创建/更新分镜表（带 `storyboardId` 返回），再记录方案 applied；同轮多方案共享一份分镜表，不重复建表。手动分镜/人物/白模 API 不接受 graph，只有 AI 助手链路能把分镜转成分镜表 + 工作流。
+- 完整说明见 [分镜表、人物定义与白模设计](preproduction.md)。
+
 ### 多模态素材理解
 
 - 支持视觉的模型会收到关联资产的图片预览或视频采样帧（最多 4 个资产、每资产 2 张图、合计最多 8 张）。
@@ -104,6 +111,7 @@ MCP 资源包括 `novaflow://node-catalog`、`novaflow://workflows/{workflowId}`
 ### API 摘要
 
 - `POST /api/workflows/[id]/agent`：提交 `{ requirement, graph, version, conversationId?, assetIds?, profileId? }`；返回 `conversation`、`userMessage`、`message`/`assistantMessage`、`solutions`、`model`。
+- `POST /api/workflows/[id]/agent/storyboard`：AI 助手「分镜成片」；提交 `{ storyboardId | storyboardMarkdown, requirement?, version?, conversationId?, profileId? }`，返回带 `storyboard` 的方案；应用时 `PATCH /api/agent/solutions/[id]` 同步分镜并返回 `storyboardId`。
 - `GET /api/workflows/[id]/agent`：无参数返回会话列表；`?conversationId=` 返回消息与方案。
 - `PATCH /api/agent/solutions/[id]`：`{ status: "applied" | "dismissed" }`。
 - 管理接口：`/api/agent/llm-profiles`（GET/POST）、`/api/agent/llm-profiles/[id]`（PATCH/DELETE）、`/api/agent/availability`（登录用户）。

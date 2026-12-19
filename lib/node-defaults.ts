@@ -1,4 +1,4 @@
-﻿import type { WorkflowNodeType } from "./types";
+import type { WorkflowNodeType } from "./types";
 
 export const NODE_DEFAULT_CONFIG: Record<WorkflowNodeType, Record<string, unknown>> = {
   prompt: { text: "" },
@@ -33,6 +33,9 @@ export const NODE_DEFAULT_CONFIG: Record<WorkflowNodeType, Record<string, unknow
     cameraPreset: "none",
     cameraIntensity: 5,
     cameraDescription: "",
+    characterIds: [],
+    whiteModelId: "",
+    referenceSource: "auto",
     extra: {},
     endpointOverride: {},
     requestBodyOverride: ""

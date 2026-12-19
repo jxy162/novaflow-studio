@@ -10,6 +10,10 @@ import { env } from "@/lib/env";
 import { HttpError } from "@/lib/http";
 import { NODE_TYPES, type AssetRecord, type WorkflowGraph } from "@/lib/types";
 import { GraphSchema } from "@/lib/workflow";
+import { StoryboardShotSchema, normalizeStoryboardShots, type StoryboardShot } from "@/lib/storyboard";
+import { ensureAgentStoryboard } from "@/lib/storyboard-service";
+import { listCharacters, listWhiteModels } from "@/lib/character-service";
+import type { CharacterDto, WhiteModelDto } from "@/lib/character";
 import { getAgentAssetRow, listAgentAssets } from "./asset-service";
 import { listAgentMediaProviders } from "./catalog";
 import { agentModelConfig, createAgentChatModel } from "./llm";
@@ -143,6 +147,16 @@ type AgentSolutionRow = {
   applied_by: string | null;
   applied_at: string | Date | null;
   created_at: string | Date;
+  /** AI storyboard proposal stored on storyboard-conversion solutions. */
+  storyboard?: unknown;
+  storyboard_id?: string | null;
+  source_storyboard_id?: string | null;
+};
+
+export type AgentSolutionStoryboard = {
+  title: string;
+  description: string;
+  shots: StoryboardShot[];
 };
 
 export type AgentConversationDto = {
@@ -170,6 +184,10 @@ export type AgentSolutionDto = {
   appliedBy: string | null;
   appliedAt: string | null;
   createdAt: string;
+  /** Optional normalized storyboard snapshot for AI "storyboard → workflow" solutions. */
+  storyboard: AgentSolutionStoryboard | null;
+  /** Storyboard created/updated when this solution was applied. */
+  storyboardId: string | null;
 };
 
 export type AgentMessageDto = {
@@ -588,6 +606,9 @@ export type AgentSystemPromptInput = {
   providers: AgentMediaProviderSummaryInput[];
   supportsVision: boolean;
   supportsAudio: boolean;
+  /** Creator-library characters available to attach to generated video nodes. */
+  characters?: CharacterDto[];
+  whiteModels?: WhiteModelDto[];
 };
 
 export function buildAgentSystemPrompt(input: AgentSystemPromptInput): string {
@@ -604,6 +625,51 @@ export function buildAgentSystemPrompt(input: AgentSystemPromptInput): string {
   const audioLine = input.supportsAudio
     ? "支持音频：用户消息中会附带与需求相关的音频内容块。"
     : "不支持音频：音频素材只有文字元数据，不会附带音频内容块。";
+  const characterCatalog = (input.characters || []).slice(0, 40).map((character) => ({
+    id: character.id,
+    name: character.name,
+    aliases: character.aliases,
+    role: character.role,
+    identity: character.identity.slice(0, 180),
+    appearance: character.appearance.slice(0, 320),
+    personality: character.personality.slice(0, 160),
+    prompt: character.prompt.slice(0, 280),
+    relations: character.relations.map((relation) => ({
+      targetCharacterId: relation.targetCharacterId,
+      targetName: relation.targetName,
+      type: relation.type,
+      description: relation.description.slice(0, 120)
+    })),
+    primaryReferenceAssetId: character.coverAssetId || character.assetIds[0] || null
+  }));
+  const whiteModelCatalog = (input.whiteModels || []).slice(0, 30).map((model) => ({
+    id: model.id,
+    name: model.name,
+    description: model.description.slice(0, 240),
+    camera: model.layout.camera,
+    stage: model.layout.stage,
+    placements: model.layout.placements.map((placement) => ({
+      characterId: placement.characterId,
+      characterName: placement.characterName,
+      x: placement.x,
+      y: placement.y,
+      facing: placement.facing,
+      pose: placement.pose,
+      note: placement.note.slice(0, 100)
+    })),
+    primaryReferenceAssetId: model.coverAssetId || model.referenceAssetIds[0] || null
+  }));
+  const characterSection = [
+    "## 可用人物定义与白模设计（当前用户创作库，只读）",
+    "```json",
+    JSON.stringify({ characters: characterCatalog, whiteModels: whiteModelCatalog }, null, 2),
+    "```",
+    "- 当方案涉及人物出镜、人物识别一致性或人物关系时，在对应 `video` 节点的 config 中设置 `characterIds`（字符串数组，只能使用上面列出的 character ID）与 `whiteModelId`（只能使用上面列出的 white model ID）。",
+    "- `video` 节点还支持 `referenceSource`：`auto`（已连线图片优先 → 白模参考图 → 人物主参考图）、`connected`、`whiteModel`、`character`、`none`（仅提示词，不发参考图）。不确定时保留 `auto`。",
+    "- Worker 会自动把人物的外貌/服装/性格、人物关系和白模站位/相对位置追加到视频生成 prompt；不要在 prompt 中重复堆砌完整人物设定，也不要编造 characterId / whiteModelId / assetId。",
+    "- 若人物或白模列表为空，则不要设置这些字段，按普通视频节点生成；仍可建议用户先创建人物定义与白模设计。",
+    "- 仅当方案需要参考图时，才建议在节点里引用已有图片素材；人物参考图由上述 ID 自动解析，不需要手动复制 assetId。"
+  ].join("\n");
 
   return [
     "你是 NovaFlow Studio 的 AI 工作流方案规划助手，负责把用户的自然语言需求转化为可应用的工作流改造方案。请始终使用简体中文思考和输出。",
@@ -630,6 +696,8 @@ export function buildAgentSystemPrompt(input: AgentSystemPromptInput): string {
     "- 只能使用上面列出的 providerId，以及对应 provider 的 models 中的 model id；不得编造 providerId/model。",
     "- 若列表为空或没有合适模型，请明确说明需要管理员先配置模型服务，仍可给出结构合理的流程方案，但不要虚构服务。",
     `- 可用节点类型标识（端口、默认配置、允许的额外端口与模板必须以 get_node_catalog 为准，不要只凭名称猜配置）：${NODE_TYPES.join(", ")}。`,
+    "",
+    characterSection,
     "",
     "## 你的只读工具（可多次调用）",
     "- get_node_catalog：所有节点类型、输入/输出端口、默认配置、模板 —— 设计或修改前必须调用。",
@@ -1106,6 +1174,21 @@ export function serializeAgentConversation(
 
 export function serializeAgentSolution(row: AgentSolutionRow): AgentSolutionDto {
   const highlights = Array.isArray(row.highlights) ? row.highlights.filter((item): item is string => typeof item === "string") : [];
+  let storyboard: AgentSolutionStoryboard | null = null;
+  if (row.storyboard && typeof row.storyboard === "object") {
+    try {
+      const parsed = z
+        .object({
+          title: z.string().trim().min(1).max(120),
+          description: z.string().trim().max(2000).default(""),
+          shots: z.array(StoryboardShotSchema).max(80).default([])
+        })
+        .parse(row.storyboard);
+      storyboard = { title: parsed.title, description: parsed.description, shots: normalizeStoryboardShots(parsed.shots) };
+    } catch {
+      storyboard = null;
+    }
+  }
   return {
     id: row.id,
     conversationId: row.conversation_id,
@@ -1119,7 +1202,9 @@ export function serializeAgentSolution(row: AgentSolutionRow): AgentSolutionDto 
     status: row.status,
     appliedBy: row.applied_by ?? null,
     appliedAt: row.applied_at ? toIsoString(row.applied_at) : null,
-    createdAt: toIsoString(row.created_at)
+    createdAt: toIsoString(row.created_at),
+    storyboard,
+    storyboardId: row.storyboard_id ?? null
   };
 }
 
@@ -1207,7 +1292,7 @@ async function getOwnedConversationRow(actor: SessionUser, workflowId: string, c
   }
 }
 
-async function getProfileForGeneration(profileId?: string): Promise<AgentLlmProfileRuntime> {
+export async function getProfileForGeneration(profileId?: string): Promise<AgentLlmProfileRuntime> {
   try {
     return await getAgentLlmProfileRuntime(profileId);
   } catch (error) {
@@ -1303,6 +1388,7 @@ export async function generateAgentProposals(input: GenerateAgentProposalsInput)
 
   // 4. Provider summary, attachments, prompt, message.
   const providers = await listAgentMediaProviders();
+  const [characters, whiteModels] = await Promise.all([listCharacters(input.actor), listWhiteModels(input.actor)]);
   const attachments = await collectAttachmentsForRequest({
     actor: input.actor,
     requirement,
@@ -1317,7 +1403,9 @@ export async function generateAgentProposals(input: GenerateAgentProposalsInput)
     baseGraph,
     providers,
     supportsVision,
-    supportsAudio
+    supportsAudio,
+    characters,
+    whiteModels
   });
   const composed = composeAgentMessageContent({
     requirement,
@@ -1574,6 +1662,24 @@ export async function updateAgentSolutionStatus(
   // Solutions belong to a private conversation: never expose/update another
   // user's proposal (not even for admins; admins only see their own chats).
   if (row.conversation_user_id !== actor.id) throw new HttpError(404, "方案不存在或无权访问");
+
+  // Materialize the AI storyboard before flipping the solution to applied so a
+  // failure cannot leave an "applied" proposal without its synchronized table.
+  // ensureAgentStoryboard() also writes solution.storyboard_id, making retries
+  // idempotent and deduping sibling solutions from the same AI turn.
+  if (status === "applied" && row.storyboard && !row.storyboard_id) {
+    try {
+      await ensureAgentStoryboard({
+        actor,
+        solutionId,
+        workflowId: row.workflow_id,
+        storyboard: row.storyboard as { title: string; description?: string; shots: StoryboardShot[] },
+        sourceStoryboardId: row.source_storyboard_id || null
+      });
+    } catch (error) {
+      console.warn("[agent-solutions] storyboard sync failed:", errorMessage(error));
+    }
+  }
 
   const updated = await query<AgentSolutionRow>(
     `UPDATE agent_solutions

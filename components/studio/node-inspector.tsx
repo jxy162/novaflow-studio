@@ -23,6 +23,8 @@ import {
   Trash2,
   Type,
   UploadCloud,
+  UsersRound,
+  WandSparkles,
   Workflow,
   X
 } from "lucide-react";
@@ -60,6 +62,7 @@ import {
   type TimelineClipItem
 } from "@/lib/timeline";
 import type { StudioAsset, StudioNode } from "./types";
+import type { CharacterDto, WhiteModelDto } from "@/lib/character";
 import { ImageSourceFields } from "./image-input-fields";
 import { CameraPrevisStage } from "./camera-previs";
 import { ClipTimeline } from "./clip-timeline";
@@ -81,6 +84,8 @@ export function NodeInspector({
   node,
   providers,
   assets,
+  characters = [],
+  whiteModels = [],
   incomingVideoCount = 0,
   onChange,
   onReplaceConfig,
@@ -100,6 +105,8 @@ export function NodeInspector({
   node: StudioNode | null;
   providers: ProviderPublic[];
   assets: StudioAsset[];
+  characters?: CharacterDto[];
+  whiteModels?: WhiteModelDto[];
   incomingVideoCount?: number;
   onChange: (patch: Record<string, unknown>, label?: string) => void;
   onReplaceConfig?: (config: Record<string, unknown>) => void;
@@ -274,6 +281,12 @@ export function NodeInspector({
 
         {node.data.nodeType === "video" ? (
           <>
+            <CharacterFields
+              config={config}
+              characters={characters}
+              whiteModels={whiteModels}
+              onChange={onChange}
+            />
             <VideoFields config={config} providers={providers} onChange={onChange} />
             <CameraPromptFields config={config} onChange={onChange} />
           </>
@@ -461,6 +474,126 @@ function PortEditor({
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function CharacterFields({
+  config,
+  characters,
+  whiteModels,
+  onChange
+}: {
+  config: Record<string, unknown>;
+  characters: CharacterDto[];
+  whiteModels: WhiteModelDto[];
+  onChange: (patch: Record<string, unknown>) => void;
+}) {
+  const selectedIds = Array.isArray(config.characterIds)
+    ? config.characterIds.filter((id): id is string => typeof id === "string")
+    : [];
+  const selectedSet = new Set(selectedIds);
+  const whiteModelId = String(config.whiteModelId || "");
+  const referenceSource = String(config.referenceSource || "auto");
+  const whiteModel = whiteModels.find((model) => model.id === whiteModelId) || null;
+
+  function toggleCharacter(character: CharacterDto) {
+    const next = selectedSet.has(character.id)
+      ? selectedIds.filter((id) => id !== character.id)
+      : [...selectedIds, character.id];
+    onChange({ characterIds: next });
+  }
+
+  function chooseWhiteModel(id: string) {
+    const model = whiteModels.find((item) => item.id === id) || null;
+    if (!model) {
+      onChange({ whiteModelId: "" });
+      return;
+    }
+    const placementIds = model.layout.placements.map((placement) => placement.characterId);
+    onChange({
+      whiteModelId: id,
+      characterIds: Array.from(new Set([...selectedIds, ...placementIds]))
+    });
+  }
+
+  return (
+    <div className="rounded-xl border border-white/[0.07] bg-white/[0.018] p-3" data-testid="video-character-fields">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-[10px] font-medium text-[var(--muted-strong)]">
+          <UsersRound className="size-3.5 text-[var(--accent)]" /> 人物与白模
+        </div>
+        <div className="flex items-center gap-2 text-[9px]">
+          <Link href="/characters" target="_blank" className="text-[var(--muted)] hover:text-[var(--accent)]">人物定义 ↗</Link>
+          <Link href="/white-models" target="_blank" className="text-[var(--muted)] hover:text-[var(--accent)]">白模设计 ↗</Link>
+        </div>
+      </div>
+      <div className="space-y-3">
+        <div>
+          <div className="mb-1.5 flex items-center justify-between text-[9.5px] text-[var(--subtle)]">
+            <span>出场人物（已选 {selectedIds.length} 位，按顺序注入人物设定与关系）</span>
+            <span>可多选</span>
+          </div>
+          {characters.length ? (
+            <div className="flex flex-wrap gap-1.5">
+              {characters.map((character) => {
+                const active = selectedSet.has(character.id);
+                return (
+                  <button
+                    key={character.id}
+                    type="button"
+                    onClick={() => toggleCharacter(character)}
+                    title={`${character.role || "角色"} · ${character.appearance || character.identity || character.name}`}
+                    className={cn(
+                      "inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] transition",
+                      active
+                        ? "border-[var(--accent)]/35 bg-[var(--accent)]/[0.1] text-[var(--accent)]"
+                        : "border-white/[0.08] bg-white/[0.025] text-[var(--muted)] hover:border-white/[0.16] hover:text-white"
+                    )}
+                  >
+                    <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: character.color || "#c6ff4a" }} />
+                    <span className="truncate">{character.name}</span>
+                    {active ? <span className="text-[8px] opacity-70">✓</span> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-[9.5px] leading-4 text-[var(--subtle)]">
+              还没有人物定义。先到 <Link href="/characters" target="_blank" className="text-[var(--accent)] underline-offset-2 hover:underline">人物定义</Link> 创建角色并引用素材库参考图，生成时即可自动注入人物识别信息。
+            </p>
+          )}
+        </div>
+        <div>
+          <div className="mb-1.5 text-[9.5px] text-[var(--subtle)]">白模设计 / 站位关系（自动补充同场人物与左右、前后、朝向）</div>
+          <Select value={whiteModelId} onChange={(event) => chooseWhiteModel(event.target.value)} className="h-9 text-[11px]">
+            <option value="">不使用白模设计</option>
+            {whiteModels.map((model) => (
+              <option key={model.id} value={model.id}>
+                {model.name} · {model.layout.placements.length} 人 · {model.layout.camera.shotSize}
+              </option>
+            ))}
+          </Select>
+          {whiteModel ? (
+            <p className="mt-1.5 text-[9px] leading-4 text-[var(--subtle)]">
+              {whiteModel.description || "已选择白模站位。"} 生成时会注入：{whiteModel.layout.placements.map((placement) => `${placement.characterName}（${placement.pose}）`).join("、") || "机位与构图"}。
+            </p>
+          ) : null}
+        </div>
+        <div>
+          <div className="mb-1.5 text-[9.5px] text-[var(--subtle)]">参考图来源（模型仅接收一张参考图时）</div>
+          <Select value={referenceSource} onChange={(event) => onChange({ referenceSource: event.target.value })} className="h-9 text-[11px]">
+            <option value="auto">自动：连线图片 → 白模参考图 → 人物主参考图</option>
+            <option value="connected">仅用连线进来的图片（保留原有首帧/图生视频行为）</option>
+            <option value="whiteModel">用白模参考图</option>
+            <option value="character">用第一位人物的主参考图</option>
+            <option value="none">不发送参考图，仅注入人物/白模提示词</option>
+          </Select>
+          <p className="mt-1.5 text-[9px] leading-4 text-[var(--subtle)]">
+            不同模型对单张图片的解释不同（首帧或参考图）。人物设定、关系和白模站位永远写入 prompt；参考图仅按此处策略选择。若已连线图片，自动策略会优先保留它。
+          </p>
+        </div>
+      </div>
     </div>
   );
 }

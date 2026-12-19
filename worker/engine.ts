@@ -8,6 +8,8 @@ import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { createAsset, getAsset } from "../lib/assets";
+import { chooseReferenceAsset } from "../lib/character";
+import { loadCharacterGenerationContext } from "../lib/character-service";
 import { env } from "../lib/env";
 import {
   createVideoThumbnail,
@@ -906,7 +908,30 @@ async function executeNode(
     const imageValues = incomingValues(graph, node, "image", outputs);
     const prompt = promptValues.map((value) => value.text).filter(Boolean).join("\n\n") || configString(node, "prompt");
     if (!prompt.trim()) throw new Error("视频生成需要提示词输入");
-    const image = imageValues.find((value) => value.image)?.image;
+    const connectedImage = imageValues.find((value) => value.image)?.image;
+    const characterContext = await loadCharacterGenerationContext(run.created_by, {
+      characterIds: node.data.config.characterIds,
+      whiteModelId: node.data.config.whiteModelId
+    });
+    const referenceChoice = chooseReferenceAsset({
+      source: configString(node, "referenceSource", "auto"),
+      connectedAssetId: connectedImage?.assetId,
+      characters: characterContext.characters,
+      whiteModel: characterContext.whiteModel
+    });
+    let referenceImage = connectedImage;
+    if (referenceChoice.assetId && referenceChoice.assetId !== connectedImage?.assetId) {
+      // Character/white-model references are optional. A deleted reference
+      // must never block generation; fall back to the connected image (or no
+      // image) instead of throwing.
+      try {
+        const referenceAsset = await readableAsset(referenceChoice.assetId, run);
+        if (referenceAsset.kind === "image") referenceImage = toMedia(referenceAsset);
+      } catch {
+        /* keep connected reference if the optional lookup fails */
+      }
+    }
+    const characterSuffix = characterContext.promptBlock ? `\n\n${characterContext.promptBlock}` : "";
     const extra = node.data.config.extra;
     const providerRow = await getProvider(providerId);
     const count = Math.max(1, Math.min(4, configNumber(node, "count") || 1));
@@ -923,10 +948,10 @@ async function executeNode(
       providerRow,
       {
         model,
-        prompt: `${renderedPrompt}${cameraSuffix}`,
+        prompt: `${renderedPrompt}${cameraSuffix}${characterSuffix}`,
         negativePrompt: configString(node, "negativePrompt") || undefined,
-        imageUrl: image?.publicUrl,
-        imageLocalPath: image?.localPath,
+        imageUrl: referenceImage?.publicUrl,
+        imageLocalPath: referenceImage?.localPath,
         duration: configNumber(node, "duration"),
         aspectRatio: configString(node, "aspectRatio") || undefined,
         resolution: configString(node, "resolution") || undefined,

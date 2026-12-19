@@ -7,6 +7,7 @@ import {
   Boxes,
   ChevronRight,
   Clapperboard,
+  Film,
   FolderKanban,
   HardDrive,
   Images,
@@ -18,7 +19,9 @@ import {
   ShieldCheck,
   Sparkles,
   UserRound,
-  Users
+  Users,
+  UsersRound,
+  WandSparkles
 } from "lucide-react";
 import { Logo } from "./logo";
 import { Button } from "@/components/ui/button";
@@ -28,6 +31,9 @@ import type { SessionUser } from "@/lib/auth";
 const WORKSPACE_NAV = [
   { href: "/", label: "概览", icon: LayoutDashboard },
   { href: "/projects", label: "项目", icon: FolderKanban },
+  { href: "/storyboards", label: "分镜表", icon: Film },
+  { href: "/characters", label: "人物定义", icon: UsersRound },
+  { href: "/white-models", label: "白模设计", icon: WandSparkles },
   { href: "/teams", label: "团队", icon: Users },
   { href: "/assets", label: "资产库", icon: Images },
   { href: "/runs", label: "运行记录", icon: Clapperboard },

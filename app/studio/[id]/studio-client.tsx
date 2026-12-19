@@ -30,6 +30,7 @@ import {
   ChevronDown,
   Download,
   FileUp,
+  Film,
   Focus,
   LoaderCircle,
   PanelLeft,
@@ -72,6 +73,7 @@ import {
 import { hasExplicitClipSources, reorderList } from "@/lib/timeline";
 import { ShareDialog } from "@/components/studio/share-dialog";
 import type { StudioAsset, StudioNode, StudioNodeData } from "@/components/studio/types";
+import type { CharacterDto, WhiteModelDto } from "@/lib/character";
 
 const nodeTypes = {
   prompt: StudioFlowNode,
@@ -153,10 +155,14 @@ export function StudioClient(props: {
   workflow: WorkflowProp;
   providers: ProviderPublic[];
   initialAssets: StudioAsset[];
+  characters: CharacterDto[];
+  whiteModels: WhiteModelDto[];
   currentUser: { id: string; username: string; name: string; role: string };
   canEdit: boolean;
   accessRole: string;
   initialSelectedNodeId?: string | null;
+  initialAgentMode?: "workflow" | "storyboard" | null;
+  initialAgentStoryboardId?: string | null;
 }) {
   return (
     <ReactFlowProvider>
@@ -169,18 +175,26 @@ function StudioEditor({
   workflow,
   providers,
   initialAssets,
+  characters,
+  whiteModels,
   currentUser,
   canEdit,
   accessRole,
-  initialSelectedNodeId = null
+  initialSelectedNodeId = null,
+  initialAgentMode = null,
+  initialAgentStoryboardId = null
 }: {
   workflow: WorkflowProp;
   providers: ProviderPublic[];
   initialAssets: StudioAsset[];
+  characters: CharacterDto[];
+  whiteModels: WhiteModelDto[];
   currentUser: { id: string; username: string; name: string; role: string };
   canEdit: boolean;
   accessRole: string;
   initialSelectedNodeId?: string | null;
+  initialAgentMode?: "workflow" | "storyboard" | null;
+  initialAgentStoryboardId?: string | null;
 }) {
   const initialNodes = useMemo<StudioNode[]>(
     () =>
@@ -220,7 +234,7 @@ function StudioEditor({
   const [runConsoleOpen, setRunConsoleOpen] = useState(true);
   const [startingRun, setStartingRun] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(initialAgentMode === "storyboard");
   const [inspectorExpanded, setInspectorExpanded] = useState(false);
   const [draggingNode, setDraggingNode] = useState(false);
   const [batchAddOpen, setBatchAddOpen] = useState(false);
@@ -1215,6 +1229,12 @@ function StudioEditor({
           <Download className="size-3.5" />
         </Button>
         <div className="flex-1" />
+        <Button variant="ghost" size="sm" asChild title="分镜表：查看/导入/导出本工作流的分镜">
+          <Link href={`/storyboards?workflowId=${workflow.id}`} data-testid="studio-storyboards-link">
+            <Film className="size-3.5" />
+            <span className="hidden md:inline">分镜表</span>
+          </Link>
+        </Button>
         <Button
           variant={agentOpen ? "secondary" : "ghost"}
           size="sm"
@@ -1338,6 +1358,8 @@ function StudioEditor({
                 node={selectedNode}
                 providers={providers}
                 assets={assets}
+                characters={characters}
+                whiteModels={whiteModels}
                 incomingVideoCount={incomingVideoCount}
                 onChange={updateNode}
                 onReplaceConfig={replaceNodeConfig}
@@ -1374,6 +1396,8 @@ function StudioEditor({
             assets={assets}
             canEdit={canEdit}
             onApplySolution={applyAgentSolution}
+            initialMode={initialAgentMode === "storyboard" ? "storyboard" : "workflow"}
+            initialStoryboardId={initialAgentStoryboardId}
           />
 
           <AddNodesDialog
