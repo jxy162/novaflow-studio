@@ -83,15 +83,21 @@ export async function listAgentWorkflows(actor: SessionUser, options: { limit?: 
 
 export async function createAgentWorkflow(
   actor: SessionUser,
-  input: { name: string; description?: string; template?: WorkflowTemplate; graph?: WorkflowGraph }
+  input: {
+    name: string;
+    description?: string;
+    template?: WorkflowTemplate;
+    graph?: WorkflowGraph;
+    teamId?: string | null;
+  }
 ) {
   const name = input.name.trim();
   if (!name) throw new HttpError(400, "工作流名称不能为空");
   const graph = GraphSchema.parse(input.graph || createWorkflowGraph(input.template || "blank")) as WorkflowGraph;
   const result = await query<AgentWorkflowRecord>(
-    `INSERT INTO workflows (name, description, graph, created_by)
-     VALUES ($1,$2,$3,$4) RETURNING *`,
-    [name, (input.description || "").slice(0, 500), JSON.stringify(graph), actor.id]
+    `INSERT INTO workflows (name, description, graph, created_by, team_id)
+     VALUES ($1,$2,$3,$4,$5) RETURNING *`,
+    [name, (input.description || "").slice(0, 500), JSON.stringify(graph), actor.id, input.teamId || null]
   );
   const workflow = result.rows[0];
   const filePath = await writeWorkflowSnapshot({
@@ -100,6 +106,7 @@ export async function createAgentWorkflow(
     description: workflow.description,
     graph,
     version: workflow.version,
+    teamId: workflow.team_id,
     createdBy: workflow.created_by,
     updatedBy: actor.id,
     updatedAt: workflow.updated_at

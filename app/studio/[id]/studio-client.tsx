@@ -2,6 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import dagre from "@dagrejs/dagre";
 import {
   addEdge,
@@ -28,6 +29,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  FileUp,
   Focus,
   LoaderCircle,
   PanelLeft,
@@ -52,6 +54,13 @@ import { cn } from "@/lib/utils";
 import { NodePalette } from "@/components/studio/node-palette";
 import { NodeInspector } from "@/components/studio/node-inspector";
 import { StudioAgentPanel, type AgentSolutionItem } from "@/components/studio/studio-agent-panel";
+import { AddNodesDialog } from "@/components/studio/add-nodes-dialog";
+import { ImportWorkflowDialog } from "@/components/workflow/import-workflow-dialog";
+import {
+  createWorkflowExport,
+  serializeWorkflowShareFile,
+  workflowShareFileName
+} from "@/lib/workflow-sharing";
 import { RunConsole, type ActiveRun, type RunLog } from "@/components/studio/run-console";
 import { StudioFlowNode, StudioNodeActionsContext, StudioNodeTimelineContext } from "@/components/studio/studio-node";
 import {
@@ -207,6 +216,12 @@ function StudioEditor({
   const [startingRun, setStartingRun] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
+  const [inspectorExpanded, setInspectorExpanded] = useState(false);
+  const [batchAddOpen, setBatchAddOpen] = useState(false);
+  const [batchAddAnchor, setBatchAddAnchor] = useState({ x: 0, y: 0 });
+  const [importOpen, setImportOpen] = useState(false);
+  const router = useRouter();
+  const inspectorExpandedRef = useRef(false);
   const [activeEditors, setActiveEditors] = useState<Array<{ id: string; username: string; name: string; cursor_node_id?: string | null }>>([]);
   const remoteVersionRef = useRef(workflow.version);
   const remoteWarningRef = useRef(false);
@@ -234,6 +249,12 @@ function StudioEditor({
   useEffect(() => { versionRef.current = version; }, [version]);
   useEffect(() => { selectedNodeIdRef.current = selectedNodeId; }, [selectedNodeId]);
   useEffect(() => { focusedNodeIdRef.current = focusedNodeId; }, [focusedNodeId]);
+  useEffect(() => {
+    inspectorExpandedRef.current = inspectorExpanded;
+  }, [inspectorExpanded]);
+  useEffect(() => {
+    setInspectorExpanded(false);
+  }, [selectedNodeId]);
   useEffect(() => {
     const element = canvasRef.current;
     if (!element) return;
@@ -518,6 +539,27 @@ function StudioEditor({
     markChanged();
   }, [canEdit, markChanged, providers, pushHistory, screenToFlowPosition, setNodes]);
 
+  const openBatchAdd = useCallback(() => {
+    if (!canEdit) return;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    const point = screenToFlowPosition({
+      x: rect ? rect.left + rect.width / 2 : window.innerWidth / 2,
+      y: rect ? rect.top + rect.height / 2 : window.innerHeight / 2
+    });
+    setBatchAddAnchor(point);
+    setBatchAddOpen(true);
+  }, [canEdit, screenToFlowPosition]);
+
+  const handleBatchAdd = useCallback((incoming: StudioNode[]) => {
+    if (!canEdit || !incoming.length) return;
+    pushHistory(true);
+    setNodes((current) => [...current, ...incoming]);
+    selectedNodeIdRef.current = incoming[0].id;
+    setSelectedNodeId(incoming[0].id);
+    markChanged();
+    toast.success(`已添加 ${incoming.length} 个节点`);
+  }, [canEdit, markChanged, pushHistory, setNodes]);
+
   const updateNode = useCallback((patch: Record<string, unknown>, label?: string) => {
     const nodeId = selectedNodeIdRef.current;
     if (!canEdit || !nodeId) return;
@@ -691,11 +733,28 @@ function StudioEditor({
       if (event.key !== "Escape") return;
       const target = event.target as HTMLElement;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable) return;
-      if (focusedNodeIdRef.current) exitFocus();
-      else if (selectedNodeIdRef.current) closeEditor();
+      if (inspectorExpandedRef.current) {
+        // Capture phase: prevent React Flow / other canvas Escape handlers
+        // from clearing the node selection before the full-screen panel can
+        // collapse back to its normal floating size.
+        event.preventDefault();
+        event.stopPropagation();
+        inspectorExpandedRef.current = false;
+        setInspectorExpanded(false);
+        return;
+      }
+      if (focusedNodeIdRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        exitFocus();
+      } else if (selectedNodeIdRef.current) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeEditor();
+      }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
   }, [closeEditor, exitFocus]);
 
   useEffect(() => {
@@ -745,14 +804,27 @@ function StudioEditor({
   }
 
   function exportWorkflow() {
-    const payload = { name: workflowName, version, graph: serializeGraph() };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${workflowName.replace(/[^\p{L}\p{N}_-]+/gu, "-") || "workflow"}.json`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    try {
+      const payload = createWorkflowExport({
+        name: workflowName.trim() || "未命名工作流",
+        description: workflow.description,
+        graph: serializeGraph(),
+        version,
+        assets
+      });
+      const blob = new Blob([serializeWorkflowShareFile(payload)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = workflowShareFileName(workflowName);
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success("工作流文件已导出（含素材引用清单，不含媒体文件）");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "导出工作流失败");
+    }
   }
 
   const toggleAgentPanel = useCallback(() => {
@@ -979,7 +1051,18 @@ function StudioEditor({
         <Button variant="ghost" size="icon" className="hidden size-8 md:flex" onClick={autoLayout} title="自动排列">
           <WandSparkles className="size-3.5" />
         </Button>
-        <Button variant="ghost" size="icon" className="hidden size-8 md:flex" onClick={exportWorkflow} title="导出 JSON">
+        <Button
+          variant="ghost"
+          size="icon"
+          className="hidden size-8 md:flex"
+          onClick={() => setImportOpen(true)}
+          title="导入工作流文件"
+          aria-label="导入工作流文件"
+          data-testid="studio-import-workflow"
+        >
+          <FileUp className="size-3.5" />
+        </Button>
+        <Button variant="ghost" size="icon" className="hidden size-8 md:flex" onClick={exportWorkflow} title="导出工作流文件（可分享 / 导入）" aria-label="导出工作流文件" data-testid="studio-export-workflow">
           <Download className="size-3.5" />
         </Button>
         <div className="flex-1" />
@@ -1006,7 +1089,7 @@ function StudioEditor({
 
       <div className="relative flex min-h-0 flex-1">
         <aside className="hidden w-[216px] shrink-0 border-r border-white/[0.065] lg:block">
-          <NodePalette onAdd={addNode} />
+          <NodePalette onAdd={addNode} onCustomAdd={openBatchAdd} />
         </aside>
 
         <main ref={canvasRef} className={cn("relative min-w-0 flex-1", focusedNodeId && "studio-focus-mode")}>
@@ -1077,10 +1160,19 @@ function StudioEditor({
                   <span className="text-xs font-medium">节点面板</span>
                   <button onClick={() => setPaletteOpen(false)} className="text-[var(--subtle)]"><X className="size-4" /></button>
                 </div>
-                <div className="h-[calc(100%-44px)]"><NodePalette onAdd={addNode} onClose={() => setPaletteOpen(false)} /></div>
+                <div className="h-[calc(100%-44px)]"><NodePalette onAdd={addNode} onCustomAdd={() => { setPaletteOpen(false); openBatchAdd(); }} onClose={() => setPaletteOpen(false)} /></div>
               </div>
               <button className="flex-1 bg-black/55 backdrop-blur-sm" onClick={() => setPaletteOpen(false)} aria-label="关闭" />
             </div>
+          ) : null}
+
+          {inspectorExpanded ? (
+            <button
+              type="button"
+              aria-label="收起全屏编辑"
+              className="absolute inset-0 z-30 cursor-default bg-black/55 backdrop-blur-[2px]"
+              onClick={() => setInspectorExpanded(false)}
+            />
           ) : null}
 
           {selectedNode ? (
@@ -1088,6 +1180,7 @@ function StudioEditor({
               selectedNode={selectedNode}
               canvasSize={canvasSize}
               focusedNodeId={focusedNodeId}
+              expanded={inspectorExpanded}
             >
               <NodeInspector
                 node={selectedNode}
@@ -1102,6 +1195,8 @@ function StudioEditor({
                 onClose={closeEditor}
                 focused={focusedNodeId === selectedNode.id}
                 onToggleFocus={() => (focusedNodeId === selectedNode.id ? exitFocus() : enterFocus(selectedNode.id))}
+                expanded={inspectorExpanded}
+                onToggleExpanded={() => setInspectorExpanded((value) => !value)}
                 timelineClips={selectedTimelineClips}
                 onReorderClips={canEdit && !selectedHasMultiVideoSource ? reorderSelectedClips : undefined}
                 editable={canEdit}
@@ -1118,6 +1213,24 @@ function StudioEditor({
             assets={assets}
             canEdit={canEdit}
             onApplySolution={applyAgentSolution}
+          />
+
+          <AddNodesDialog
+            open={batchAddOpen}
+            onOpenChange={setBatchAddOpen}
+            providers={providers}
+            assets={assets}
+            anchor={batchAddAnchor}
+            onAdd={handleBatchAdd}
+          />
+
+          <ImportWorkflowDialog
+            open={importOpen}
+            onOpenChange={setImportOpen}
+            onImported={(imported) => {
+              setImportOpen(false);
+              router.push(`/studio/${imported.id}`);
+            }}
           />
         </main>
 
@@ -1150,27 +1263,37 @@ function FloatingNodePanelFrame({
   selectedNode,
   canvasSize,
   focusedNodeId,
+  expanded,
   children
 }: {
   selectedNode: StudioNode;
   canvasSize: { width: number; height: number };
   focusedNodeId: string | null;
+  expanded: boolean;
   children: React.ReactNode;
 }) {
   const viewport = useViewport();
   const floatingPanelStyle = useMemo<CSSProperties | null>(() => {
     const width = canvasSize.width;
     const height = canvasSize.height;
+    const nodeType = selectedNode.data.nodeType;
+    const isWide = nodeType === "edit" || nodeType === "stitch" || nodeType === "camera";
+    const preferredWidth = nodeType === "camera" ? 820 : nodeType === "edit" || nodeType === "stitch" ? 980 : FLOATING_PANEL_WIDTH;
+    const preferredHeight = isWide ? 860 : FLOATING_PANEL_MAX_HEIGHT;
+    if (expanded) {
+      if (!width || !height) return { inset: 12 };
+      return { left: 12, top: 12, width: Math.max(320, width - 24), height: Math.max(320, height - 24) };
+    }
     if (!width || !height) {
-      return { right: 16, top: 74, width: FLOATING_PANEL_WIDTH, height: FLOATING_PANEL_MAX_HEIGHT };
+      return { right: 16, top: 74, width: preferredWidth, height: preferredHeight };
     }
     if (width < 760) {
       return { left: 12, right: 12, bottom: 12, height: Math.min(640, Math.max(320, height - 24)) };
     }
     const margin = 16;
     const gap = 18;
-    const panelWidth = Math.min(FLOATING_PANEL_WIDTH, Math.max(340, width - margin * 2));
-    const panelHeight = Math.min(FLOATING_PANEL_MAX_HEIGHT, Math.max(360, height - margin * 2));
+    const panelWidth = Math.min(preferredWidth, Math.max(340, width - margin * 2));
+    const panelHeight = Math.min(preferredHeight, Math.max(360, height - margin * 2));
     const scale = viewport.zoom;
     const nodeLeft = selectedNode.position.x * scale + viewport.x;
     const nodeTop = selectedNode.position.y * scale + viewport.y;
@@ -1196,13 +1319,14 @@ function FloatingNodePanelFrame({
       top = Math.max(margin, Math.min(height - panelHeight - margin, nodeTop - 24));
     }
     return { left, top, width: panelWidth, height: panelHeight };
-  }, [canvasSize.height, canvasSize.width, selectedNode, viewport]);
+  }, [canvasSize.height, canvasSize.width, expanded, selectedNode, viewport]);
 
   if (!floatingPanelStyle) return null;
   return (
     <div
       className={cn(
         "absolute z-40 flex overflow-hidden rounded-[22px] border bg-[#0e1013]/96 shadow-[0_28px_90px_rgba(0,0,0,.68)] backdrop-blur-2xl transition-[border-color,box-shadow] duration-300",
+        expanded && "rounded-2xl bg-[#0e1013]/[0.985] shadow-[0_0_0_1px_rgba(198,255,74,.08),0_32px_120px_rgba(0,0,0,.8)]",
         focusedNodeId === selectedNode.id
           ? "border-[var(--accent)]/30 shadow-[0_0_0_1px_rgba(198,255,74,.10),0_30px_100px_rgba(0,0,0,.74)]"
           : "border-white/[0.14]"

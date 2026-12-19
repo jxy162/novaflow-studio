@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function ProjectsPage({
   searchParams
 }: {
-  searchParams: Promise<{ create?: string }>;
+  searchParams: Promise<{ create?: string; import?: string }>;
 }) {
   const user = await requirePageUser();
   const params = await searchParams;
@@ -39,5 +39,12 @@ export default async function ProjectsPage({
     "SELECT t.id, t.name FROM teams t JOIN team_members tm ON tm.team_id = t.id WHERE tm.user_id = $1 ORDER BY t.name",
     [user.id]
   );
-  return <ProjectsClient initialWorkflows={result.rows} teams={teams.rows} openCreate={params.create === "1"} />;
+  return (
+    <ProjectsClient
+      initialWorkflows={result.rows}
+      teams={teams.rows}
+      openCreate={params.create === "1"}
+      openImport={params.import === "1"}
+    />
+  );
 }

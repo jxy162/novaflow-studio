@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Check,
   Clock3,
+  Download,
   FolderKanban,
   Images,
   LayoutGrid,
@@ -18,6 +19,7 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   Workflow
 } from "lucide-react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -25,7 +27,9 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input, Textarea } from "@/components/ui/primitives";
+import { ImportWorkflowDialog } from "@/components/workflow/import-workflow-dialog";
 import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from "@/lib/workflow";
+import { workflowShareFileName } from "@/lib/workflow-sharing";
 import { cn, formatDate } from "@/lib/utils";
 
 export type Project = {
@@ -44,18 +48,38 @@ export type Project = {
   can_edit?: boolean;
 };
 
+function exportFileNameFromDisposition(disposition: string | null, fallbackName: string) {
+  if (disposition) {
+    const utf8 = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(disposition);
+    if (utf8?.[1]) {
+      try {
+        return decodeURIComponent(utf8[1].trim().replace(/^"|"$/g, ""));
+      } catch {
+        // Fall through to the ASCII or generated name below.
+      }
+    }
+    const ascii = /filename\s*=\s*"?([^";]+)"?/i.exec(disposition);
+    if (ascii?.[1]) return ascii[1].trim();
+  }
+  return workflowShareFileName(fallbackName);
+}
+
 export function ProjectsClient({
   initialWorkflows,
   teams,
-  openCreate
+  openCreate,
+  openImport = false
 }: {
   initialWorkflows: Project[];
   teams: { id: string; name: string }[];
   openCreate: boolean;
+  openImport?: boolean;
 }) {
   const router = useRouter();
   const [projects, setProjects] = useState(initialWorkflows);
   const [createOpen, setCreateOpen] = useState(openCreate);
+  const [importOpen, setImportOpen] = useState(openImport);
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [template, setTemplate] = useState<WorkflowTemplate>("text-to-video");
@@ -67,6 +91,10 @@ export function ProjectsClient({
   useEffect(() => {
     if (openCreate) setCreateOpen(true);
   }, [openCreate]);
+
+  useEffect(() => {
+    if (openImport) setImportOpen(true);
+  }, [openImport]);
 
   const filtered = useMemo(() => {
     const needle = queryText.trim().toLowerCase();
@@ -112,6 +140,43 @@ export function ProjectsClient({
     }
   }
 
+  async function exportProject(project: Project) {
+    if (exportingId) return;
+    setExportingId(project.id);
+    try {
+      const response = await fetch(`/api/workflows/${project.id}/export`, { cache: "no-store" });
+      if (!response.ok) {
+        let message = "导出工作流失败";
+        try {
+          const data = await response.json();
+          if (data && typeof data.error === "string" && data.error.trim()) message = data.error;
+        } catch {
+          // Keep the friendly fallback when the error body is not JSON.
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const fileName = exportFileNameFromDisposition(
+        response.headers.get("content-disposition"),
+        project.name
+      );
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = fileName;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+      toast.success("工作流已导出");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "导出工作流失败");
+    } finally {
+      setExportingId(null);
+    }
+  }
+
   return (
     <>
       <div className="mx-auto max-w-[1480px] px-5 pb-24 pt-7 sm:px-8 lg:px-10 lg:pb-12 lg:pt-9">
@@ -121,10 +186,31 @@ export function ProjectsClient({
             <h1 className="text-3xl font-semibold tracking-[-0.045em]">工作流项目</h1>
             <p className="mt-1.5 text-sm text-[var(--muted)]">每个项目都是一条可重复运行的视频生成流水线。</p>
           </div>
-          <Button size="lg" onClick={() => setCreateOpen(true)}>
-            <Plus className="size-4" />
-            新建工作流
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="lg"
+              variant="secondary"
+              onClick={() => {
+                setCreateOpen(false);
+                setImportOpen(true);
+              }}
+              data-testid="projects-import-workflow"
+            >
+              <Upload className="size-4" />
+              导入工作流
+            </Button>
+            <Button
+              size="lg"
+              onClick={() => {
+                setImportOpen(false);
+                setCreateOpen(true);
+              }}
+              data-testid="projects-create-workflow"
+            >
+              <Plus className="size-4" />
+              新建工作流
+            </Button>
+          </div>
         </header>
 
         <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -230,6 +316,19 @@ export function ProjectsClient({
                               <Workflow className="size-3.5" /> 打开画布
                             </Link>
                           </DropdownMenu.Item>
+                          <DropdownMenu.Item
+                            disabled={Boolean(exportingId)}
+                            onSelect={() => { void exportProject(project); }}
+                            data-testid={`project-export-${project.id}`}
+                            className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs font-medium text-[var(--muted-strong)] outline-none data-[highlighted]:bg-white/[0.06] data-[highlighted]:text-white data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+                          >
+                            {exportingId === project.id ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : (
+                              <Download className="size-3.5" />
+                            )}
+                            导出工作流
+                          </DropdownMenu.Item>
                           <DropdownMenu.Separator className="my-1 h-px bg-white/[0.06]" />
                           <DropdownMenu.Item
                             onSelect={(event) => { event.preventDefault(); void deleteProject(project); }}
@@ -246,11 +345,11 @@ export function ProjectsClient({
             </div>
           ) : (
             <div className="panel overflow-hidden rounded-2xl">
-              <div className="grid grid-cols-[1fr_90px_120px_80px] gap-4 border-b border-white/[0.065] px-5 py-3 text-[10px] uppercase tracking-[0.12em] text-[var(--subtle)] sm:grid-cols-[1fr_100px_140px_100px_40px]">
+              <div className="grid grid-cols-[1fr_90px_120px_80px] gap-4 border-b border-white/[0.065] px-5 py-3 text-[10px] uppercase tracking-[0.12em] text-[var(--subtle)] sm:grid-cols-[1fr_100px_140px_100px_80px]">
                 <span>项目</span><span>节点</span><span>运行</span><span className="hidden sm:block">更新</span><span />
               </div>
               {filtered.map((project) => (
-                <div key={project.id} className="grid grid-cols-[1fr_90px_120px_80px] items-center gap-4 border-b border-white/[0.045] px-5 py-3.5 last:border-0 hover:bg-white/[0.018] sm:grid-cols-[1fr_100px_140px_100px_40px]">
+                <div key={project.id} className="grid grid-cols-[1fr_90px_120px_80px] items-center gap-4 border-b border-white/[0.045] px-5 py-3.5 last:border-0 hover:bg-white/[0.018] sm:grid-cols-[1fr_100px_140px_100px_80px]">
                   <Link href={`/studio/${project.id}`} className="min-w-0">
                     <div className="truncate text-sm font-medium">{project.name}</div>
                     <div className="mt-0.5 truncate text-[10px] text-[var(--subtle)]">{project.description || "节点式视频工作流"}</div>
@@ -258,9 +357,27 @@ export function ProjectsClient({
                   <span className="text-xs text-[var(--muted)]">{project.graph?.nodes?.length || 0}</span>
                   <span className="text-xs text-[var(--muted)]">{project.run_count} / {project.success_count}</span>
                   <span className="hidden text-[10px] text-[var(--subtle)] sm:block">{formatDate(project.updated_at)}</span>
-                  <Button variant="ghost" size="icon" className="size-8" onClick={() => void deleteProject(project)}>
-                    <Trash2 className="size-3.5" />
-                  </Button>
+                  <div className="flex items-center justify-end gap-0.5">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className="size-8"
+                      title="导出工作流"
+                      aria-label={`导出工作流：${project.name}`}
+                      disabled={Boolean(exportingId)}
+                      onClick={() => void exportProject(project)}
+                      data-testid={`project-export-${project.id}`}
+                    >
+                      {exportingId === project.id ? (
+                        <LoaderCircle className="size-3.5 animate-spin" />
+                      ) : (
+                        <Download className="size-3.5" />
+                      )}
+                    </Button>
+                    <Button variant="ghost" size="icon" className="size-8" title="删除项目" aria-label={`删除项目：${project.name}`} onClick={() => void deleteProject(project)}>
+                      <Trash2 className="size-3.5" />
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -276,9 +393,21 @@ export function ProjectsClient({
                 {queryText ? "换个关键词试试。" : "选择一个模板，随后在节点画布中连接模型和素材。"}
               </p>
               {!queryText ? (
-                <Button className="mt-5" onClick={() => setCreateOpen(true)}>
-                  <Plus className="size-4" /> 新建工作流
-                </Button>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      setCreateOpen(false);
+                      setImportOpen(true);
+                    }}
+                    data-testid="projects-import-workflow-empty"
+                  >
+                    <Upload className="size-4" /> 导入工作流
+                  </Button>
+                  <Button onClick={() => setCreateOpen(true)}>
+                    <Plus className="size-4" /> 新建工作流
+                  </Button>
+                </div>
               ) : null}
             </div>
           </div>
@@ -358,6 +487,15 @@ export function ProjectsClient({
           </div>
         </DialogContent>
       </Dialog>
+
+      <ImportWorkflowDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        teams={teams}
+        onImported={(workflow) => {
+          router.push(`/studio/${workflow.id}`);
+        }}
+      />
     </>
   );
 }

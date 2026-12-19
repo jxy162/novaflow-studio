@@ -6,6 +6,7 @@ import {
   AudioLines,
   Camera,
   Clapperboard,
+  Expand,
   ExternalLink,
   Film,
   Flag,
@@ -18,6 +19,7 @@ import {
   Plus,
   ScanLine,
   Scissors,
+  Shrink,
   Trash2,
   Type,
   UploadCloud,
@@ -84,6 +86,8 @@ export function NodeInspector({
   onExtraPortsChange,
   focused = false,
   onToggleFocus,
+  expanded = false,
+  onToggleExpanded,
   timelineClips,
   onReorderClips,
   editable = true
@@ -100,13 +104,15 @@ export function NodeInspector({
   onExtraPortsChange?: (next: NodeExtraPorts) => void;
   focused?: boolean;
   onToggleFocus?: () => void;
+  expanded?: boolean;
+  onToggleExpanded?: () => void;
   timelineClips?: TimelineClipItem[];
   onReorderClips?: (fromIndex: number, toIndex: number) => void;
   editable?: boolean;
 }) {
   if (!node) {
     return (
-      <div className="flex h-full flex-col bg-[#0e1013]">
+      <div className="flex h-full w-full min-w-0 flex-1 flex-col bg-[#0e1013]">
         <div className="flex h-12 items-center justify-between border-b border-white/[0.065] px-4">
           <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--subtle)]">Inspector</span>
           {onClose ? <button onClick={onClose} className="text-[var(--subtle)] hover:text-white"><X className="size-4" /></button> : null}
@@ -129,7 +135,7 @@ export function NodeInspector({
   const config = node.data.config || {};
 
   return (
-    <div className="flex h-full flex-col bg-[#0e1013]">
+    <div className="flex h-full w-full min-w-0 flex-1 flex-col bg-[#0e1013]">
       <div className="border-b border-white/[0.065] p-4">
         <div className="flex items-center gap-3">
           <span
@@ -158,6 +164,24 @@ export function NodeInspector({
               {focused ? "退出聚焦" : "聚焦编辑"}
             </button>
           ) : null}
+          {onToggleExpanded ? (
+            <button
+              type="button"
+              onClick={onToggleExpanded}
+              className={cn(
+                "flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[9px] font-medium whitespace-nowrap transition",
+                expanded
+                  ? "bg-[var(--accent)]/[0.12] text-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
+                  : "text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white"
+              )}
+              title={expanded ? "退出全屏编辑（Esc）" : "全屏编辑：放大时间线 / 运镜舞台的操作空间"}
+              aria-label={expanded ? "退出全屏编辑" : "全屏编辑"}
+              data-testid="node-inspector-expand"
+            >
+              {expanded ? <Shrink className="size-3.5" /> : <Expand className="size-3.5" />}
+              {expanded ? "退出全屏" : "全屏编辑"}
+            </button>
+          ) : null}
           <button
             onClick={onDelete}
             className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
@@ -177,8 +201,6 @@ export function NodeInspector({
         <Field label="节点名称">
           <Input value={node.data.label} onChange={(event) => onChange({}, event.target.value)} />
         </Field>
-
-        <PortEditor node={node} onChange={onExtraPortsChange} />
 
         {node.data.nodeType === "prompt" ? (
           <>
@@ -284,6 +306,8 @@ export function NodeInspector({
             <InfoBox>输出节点决定本次运行的最终资产。若存在多个输出节点，会全部执行。</InfoBox>
           </>
         ) : null}
+
+        <PortEditor node={node} onChange={onExtraPortsChange} />
 
         <AllConfigJson
           nodeType={node.data.nodeType}
@@ -863,6 +887,18 @@ function TimelineFields({
   }
   return (
     <>
+      {/* The timeline is the primary workspace for edit/stitch nodes; keep it
+          above canvas/encoding settings so it is visible immediately in the
+          wide inspector and does not require scrolling past advanced fields. */}
+      <ClipTimeline
+        clips={timelineClips ?? []}
+        transition={String(config.transition || "cut")}
+        onChangeClip={editable ? updateClip : undefined}
+        onReorder={editable ? onReorderClips : undefined}
+      />
+
+      <TimelineClipJson config={config} onChange={onChange} />
+
       <div className="grid grid-cols-2 gap-3">
         <Field label="画布宽度">
           <Input type="number" min={128} max={4096} step={2} value={Number(config.width) || 1280} onChange={(event) => onChange({ width: Number(event.target.value) })} />
@@ -997,15 +1033,6 @@ function TimelineFields({
           Web Faststart
         </label>
       </div>
-
-      <ClipTimeline
-        clips={timelineClips ?? []}
-        transition={String(config.transition || "cut")}
-        onChangeClip={editable ? updateClip : undefined}
-        onReorder={editable ? onReorderClips : undefined}
-      />
-
-      <TimelineClipJson config={config} onChange={onChange} />
 
       <InfoBox>
         {mode === "stitch"

@@ -10,6 +10,7 @@ import {
   Frame,
   Image,
   ImagePlus,
+  ListPlus,
   ScanLine,
   Scissors,
   Search,
@@ -39,9 +40,11 @@ const ORDER: WorkflowNodeType[] = ["prompt", "imageInput", "imageGen", "videoInp
 
 export const NodePalette = memo(function NodePalette({
   onAdd,
+  onCustomAdd,
   onClose
 }: {
   onAdd: (type: WorkflowNodeType) => void;
+  onCustomAdd?: () => void;
   onClose?: () => void;
 }) {
   const [search, setSearch] = useState("");
@@ -74,6 +77,18 @@ export const NodePalette = memo(function NodePalette({
             className="h-8 rounded-lg pl-8 text-xs"
           />
         </div>
+        {onCustomAdd ? (
+          <button
+            type="button"
+            onClick={onCustomAdd}
+            data-testid="node-palette-custom-add"
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--accent)]/25 bg-[var(--accent)]/[0.035] px-2 py-2 text-[10px] font-medium text-[var(--accent)] transition hover:bg-[var(--accent)]/[0.08]"
+            title="自定义节点类型、数量与初始内容，一次添加到画布"
+          >
+            <ListPlus className="size-3.5" />
+            自定义添加节点…
+          </button>
+        ) : null}
       </div>
       <div className="scrollbar-thin flex-1 space-y-1 overflow-y-auto p-2">
         <div className="px-2 pb-1 pt-2 text-[9px] uppercase tracking-[0.14em] text-[var(--subtle)]">生成与输入</div>

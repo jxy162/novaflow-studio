@@ -10,6 +10,8 @@ import {
   Scissors,
   Sparkles,
   VolumeX,
+  ZoomIn,
+  ZoomOut,
   X
 } from "lucide-react";
 import {
@@ -87,6 +89,9 @@ type ReorderPreview = {
 /** Coalesce parent state updates during trims while keeping the local draft at pointer rate. */
 const TRIM_COMMIT_INTERVAL_MS = 60;
 const PLAYBACK_EPSILON = 1e-4;
+const TIMELINE_MIN_ZOOM = 1;
+const TIMELINE_MAX_ZOOM = 6;
+const TIMELINE_ZOOM_STEP = 0.5;
 
 const TRANSITION_LABELS: Record<string, string> = {
   cut: "硬切",
@@ -281,6 +286,7 @@ export const ClipTimeline = memo(function ClipTimeline({
   const [playhead, setPlayhead] = useState(0);
   const [trimDraft, setTrimDraft] = useState<TrimDraft | null>(null);
   const [reorderDrag, setReorderDrag] = useState<ReorderPreview | null>(null);
+  const [zoom, setZoom] = useState(TIMELINE_MIN_ZOOM);
 
   const playheadRef = useRef(0);
   const trackRef = useRef<HTMLDivElement | null>(null);
@@ -909,12 +915,57 @@ export const ClipTimeline = memo(function ClipTimeline({
           <span className="font-mono text-[9px] tabular-nums text-[var(--muted)]">
             {formatClock(playhead, totalDuration)} / {formatClock(totalDuration, totalDuration)}
           </span>
+          <div
+            className="inline-flex items-center gap-0.5 rounded-md border border-white/[0.07] bg-white/[0.02] p-0.5"
+            role="group"
+            aria-label="时间线缩放"
+            title="放大后可横向滚动，精确修剪与排序片段"
+          >
+            <button
+              type="button"
+              title="缩小时间线"
+              aria-label="缩小时间线"
+              disabled={zoom <= TIMELINE_MIN_ZOOM}
+              onClick={() => setZoom((value) => Math.max(TIMELINE_MIN_ZOOM, Math.round((value - TIMELINE_ZOOM_STEP) * 100) / 100))}
+              className={MINI_BUTTON_CLASS}
+              data-testid="timeline-zoom-out"
+            >
+              <ZoomOut className="size-3" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              title="重置时间线缩放"
+              aria-label="重置时间线缩放"
+              onClick={() => setZoom(TIMELINE_MIN_ZOOM)}
+              className="min-w-9 rounded px-1 py-0.5 text-center font-mono text-[9px] tabular-nums text-[var(--muted)] outline-none transition hover:bg-white/[0.06] hover:text-white focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50"
+              data-testid="timeline-zoom-reset"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              title="放大时间线"
+              aria-label="放大时间线"
+              disabled={zoom >= TIMELINE_MAX_ZOOM}
+              onClick={() => setZoom((value) => Math.min(TIMELINE_MAX_ZOOM, Math.round((value + TIMELINE_ZOOM_STEP) * 100) / 100))}
+              className={MINI_BUTTON_CLASS}
+              data-testid="timeline-zoom-in"
+            >
+              <ZoomIn className="size-3" aria-hidden="true" />
+            </button>
+          </div>
           <PlayPauseButton playing={playing} onToggle={togglePlayback} />
         </div>
       </div>
 
       {/* Timeline: ruler + proportional clip blocks + overlay playhead */}
-      <div ref={trackRef} className="relative mt-2 select-none">
+      <div className="scrollbar-thin mt-2 overflow-x-auto overflow-y-hidden pb-1.5" data-timeline-scroll="true">
+      <div
+        className="relative select-none"
+        style={{ width: `${zoom * 100}%`, minWidth: "100%" }}
+        data-timeline-content="true"
+      >
+      <div ref={trackRef} className="relative h-6 select-none">
         <div
           role="slider"
           tabIndex={0}
@@ -930,7 +981,7 @@ export const ClipTimeline = memo(function ClipTimeline({
           onPointerCancel={handleSeekPointerEnd}
           onLostPointerCapture={handleSeekPointerEnd}
           onKeyDown={handleSeekKeyDown}
-          className="relative h-5 cursor-pointer touch-none rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/30"
+          className="relative h-6 cursor-pointer touch-none rounded-sm outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)]/30"
           data-timeline-ruler="true"
         >
           {ticks.map((tick, tickIndex) => {
@@ -958,7 +1009,7 @@ export const ClipTimeline = memo(function ClipTimeline({
 
         <div
           ref={rowRef}
-          className="relative mt-1.5 flex h-14 w-full items-stretch"
+          className="relative mt-1.5 flex h-[72px] w-full items-stretch"
           data-timeline-row="true"
         >
           {timeline.clips.map((clip, index) => {
@@ -995,7 +1046,7 @@ export const ClipTimeline = memo(function ClipTimeline({
                   aria-pressed={isSelected}
                   title={`片段 ${index + 1} · ${displayLabel} · 成片 ${durationLabel}${isSelected ? "" : "（点击编辑）"}`}
                   className={cn(
-                    "group/clip relative block h-14 w-full min-w-0 cursor-pointer overflow-hidden rounded-md border text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50",
+                    "group/clip relative block h-[72px] w-full min-w-0 cursor-pointer overflow-hidden rounded-md border text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[var(--accent)]/50",
                     isSelected
                       ? "border-[var(--accent)]/65 shadow-[inset_0_0_0_1px_rgba(198,255,74,.16),0_0_18px_rgba(198,255,74,.08)]"
                       : "border-white/[0.08] hover:border-white/[0.22]",
@@ -1096,7 +1147,7 @@ export const ClipTimeline = memo(function ClipTimeline({
                       onKeyDown={(event) => handleTrimKeyDown(event, index, clip, "start")}
                       onClick={(event) => event.stopPropagation()}
                       className={cn(
-                        "group/trim absolute inset-y-0 left-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center outline-none",
+                        "group/trim absolute inset-y-0 left-0 z-20 flex w-3.5 cursor-ew-resize touch-none items-center justify-center outline-none",
                         isSelected || isTrimming
                           ? "bg-[var(--accent)]/[0.12]"
                           : "bg-transparent hover:bg-white/[0.08]",
@@ -1106,7 +1157,7 @@ export const ClipTimeline = memo(function ClipTimeline({
                       <span
                         aria-hidden="true"
                         className={cn(
-                          "block h-5 w-[3px] rounded-full transition-colors",
+                          "block h-7 w-[4px] rounded-full transition-colors",
                           isSelected || isTrimming
                             ? "bg-[var(--accent)] shadow-[0_0_6px_rgba(198,255,74,.55)]"
                             : "bg-white/25 group-hover/trim:bg-white/60"
@@ -1135,7 +1186,7 @@ export const ClipTimeline = memo(function ClipTimeline({
                       onKeyDown={(event) => handleTrimKeyDown(event, index, clip, "end")}
                       onClick={(event) => event.stopPropagation()}
                       className={cn(
-                        "group/trim absolute inset-y-0 right-0 z-20 flex w-2.5 cursor-ew-resize touch-none items-center justify-center outline-none",
+                        "group/trim absolute inset-y-0 right-0 z-20 flex w-3.5 cursor-ew-resize touch-none items-center justify-center outline-none",
                         isSelected || isTrimming
                           ? "bg-[var(--accent)]/[0.12]"
                           : "bg-transparent hover:bg-white/[0.08]",
@@ -1145,7 +1196,7 @@ export const ClipTimeline = memo(function ClipTimeline({
                       <span
                         aria-hidden="true"
                         className={cn(
-                          "block h-5 w-[3px] rounded-full transition-colors",
+                          "block h-7 w-[4px] rounded-full transition-colors",
                           isSelected || isTrimming
                             ? "bg-[var(--accent)] shadow-[0_0_6px_rgba(198,255,74,.55)]"
                             : "bg-white/25 group-hover/trim:bg-white/60"
@@ -1168,7 +1219,7 @@ export const ClipTimeline = memo(function ClipTimeline({
                     onLostPointerCapture={(event) => handleReorderPointerEnd(event, true)}
                     onClick={(event) => event.stopPropagation()}
                     onDragStart={(event) => event.preventDefault()}
-                    className="absolute right-3 top-1 z-30 grid size-4 cursor-grab touch-none place-items-center rounded border border-white/[0.08] bg-black/45 text-white/55 outline-none backdrop-blur-sm transition hover:border-[var(--accent)]/35 hover:text-[var(--accent)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 active:cursor-grabbing"
+                    className="absolute right-3 top-1 z-30 grid size-5 cursor-grab touch-none place-items-center rounded border border-white/[0.08] bg-black/45 text-white/55 outline-none backdrop-blur-sm transition hover:border-[var(--accent)]/35 hover:text-[var(--accent)] focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 active:cursor-grabbing"
                   >
                     <GripVertical className="size-2.5" aria-hidden="true" />
                   </button>
@@ -1222,6 +1273,8 @@ export const ClipTimeline = memo(function ClipTimeline({
             <span aria-hidden="true" className="block size-1.5 rotate-45 rounded-[1px] bg-[var(--accent)]" />
           </button>
         </div>
+      </div>
+      </div>
       </div>
 
       {/* Usage hint / live reorder status */}
