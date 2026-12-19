@@ -18,6 +18,10 @@ export type TimelineClipItem = {
   /** Source media duration in seconds, > 0. */
   sourceDuration: number;
   thumbnailUrl?: string | null;
+  /** Browser-playable source URL when the upstream media is already available. */
+  previewUrl?: string | null;
+  /** Expanded incoming media index for explicit timeline segments. */
+  sourceIndex?: number;
   /** Per-clip worker config: trimStart / trimEnd / speed / volume / muted etc. */
   config: Record<string, unknown>;
 };
@@ -48,6 +52,74 @@ export const TIMELINE_MIN_SPEED = 0.25;
 export const TIMELINE_MAX_SPEED = 4;
 export const TIMELINE_MAX_VOLUME = 4;
 export const TIMELINE_DEFAULT_SOURCE_DURATION = 5;
+
+export type ResolvedClipSource = {
+  /** Index in the persisted `config.clips` array. */
+  clipIndex: number;
+  /** Index in the expanded list of incoming video media. */
+  sourceIndex: number;
+};
+
+function parseSourceIndex(value: unknown): number | null {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) && value >= 0 ? value : null;
+  }
+  if (typeof value === "string" && /^\d+$/.test(value.trim())) {
+    const parsed = Number(value.trim());
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+/**
+ * True when a timeline config uses explicit segment-to-source mapping.
+ *
+ * Legacy configs are positional: clip `i` belongs to incoming video `i`, and
+ * adding/removing clips would shift every later source. New workbench configs
+ * store an explicit `sourceIndex` on every segment, so the same source can be
+ * split, duplicated, reordered or omitted without changing the graph.
+ */
+export function hasExplicitClipSources(clips: unknown): boolean {
+  if (!Array.isArray(clips) || clips.length === 0) return false;
+  // All-or-nothing: a partially indexed config stays on the legacy positional
+  // path instead of silently dropping the clips that lack a sourceIndex.
+  for (const clip of clips) {
+    if (!clip || typeof clip !== "object" || Array.isArray(clip)) return false;
+    if (parseSourceIndex((clip as Record<string, unknown>).sourceIndex) === null) return false;
+  }
+  return true;
+}
+
+/**
+ * Resolve the persisted clip configs to incoming media indices.
+ *
+ * - Legacy mode (no valid `sourceIndex`): one clip per incoming video, in
+ *   order, exactly matching the historical renderer.
+ * - Explicit mode: every config entry is a segment; invalid or out-of-range
+ *   segments are ignored. The same `sourceIndex` may appear multiple times.
+ *
+ * The worker and the editor both call this helper so their sequencing agrees.
+ */
+export function resolveClipSourceIndices(clips: unknown, mediaCount: number): ResolvedClipSource[] {
+  const count = Number.isFinite(mediaCount) ? Math.max(0, Math.floor(mediaCount)) : 0;
+  if (count === 0) return [];
+  const configs = Array.isArray(clips) ? clips : [];
+  if (!hasExplicitClipSources(configs)) {
+    return Array.from({ length: count }, (_, index) => ({
+      clipIndex: index,
+      sourceIndex: index
+    }));
+  }
+  const resolved: ResolvedClipSource[] = [];
+  for (let clipIndex = 0; clipIndex < configs.length; clipIndex += 1) {
+    const raw = configs[clipIndex];
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const sourceIndex = parseSourceIndex((raw as Record<string, unknown>).sourceIndex);
+    if (sourceIndex === null || sourceIndex >= count) continue;
+    resolved.push({ clipIndex, sourceIndex });
+  }
+  return resolved;
+}
 
 const DEFAULT_SPEED = 1;
 const DEFAULT_VOLUME = 1;

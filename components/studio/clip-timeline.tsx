@@ -191,7 +191,7 @@ function PlayPauseButton({ playing, onToggle }: { playing: boolean; onToggle: ()
       title={label}
       aria-label={label}
       aria-pressed={playing}
-      className="grid size-6 shrink-0 place-items-center rounded-md border border-white/[0.1] bg-white/[0.04] text-[var(--muted-strong)] outline-none transition hover:border-[var(--accent)]/45 hover:bg-[var(--accent)]/[0.06] hover:text-[var(--accent)] focus-visible:border-[var(--accent)]/60 focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 active:scale-[0.96]"
+      className="nodrag grid size-6 shrink-0 place-items-center rounded-md border border-white/[0.1] bg-white/[0.04] text-[var(--muted-strong)] outline-none transition hover:border-[var(--accent)]/45 hover:bg-[var(--accent)]/[0.06] hover:text-[var(--accent)] focus-visible:border-[var(--accent)]/60 focus-visible:ring-1 focus-visible:ring-[var(--accent)]/50 active:scale-[0.96]"
     >
       {playing ? (
         <Pause className="size-3" aria-hidden="true" />
@@ -776,7 +776,7 @@ export const ClipTimeline = memo(function ClipTimeline({
     return (
       <div
         className={cn(
-          "select-none rounded-lg border border-white/[0.065] bg-[#0d0f13]/70 p-2",
+          "nokey select-none rounded-lg border border-white/[0.065] bg-[#0d0f13]/70 p-2",
           className
         )}
         role="group"
@@ -808,7 +808,7 @@ export const ClipTimeline = memo(function ClipTimeline({
           onPointerCancel={handleSeekPointerEnd}
           onLostPointerCapture={handleSeekPointerEnd}
           onKeyDown={handleSeekKeyDown}
-          className="relative mt-1.5 flex h-6 w-full cursor-pointer touch-none overflow-hidden rounded-md border border-white/[0.07] bg-black/30 outline-none focus-visible:border-[var(--accent)]/50 focus-visible:ring-1 focus-visible:ring-[var(--accent)]/25"
+          className="nodrag nowheel relative mt-1.5 flex h-6 w-full cursor-pointer touch-none overflow-hidden rounded-md border border-white/[0.07] bg-black/30 outline-none focus-visible:border-[var(--accent)]/50 focus-visible:ring-1 focus-visible:ring-[var(--accent)]/25"
         >
           {timeline.clips.map((clip, index) => {
             const thumbnail = typeof clip.thumbnailUrl === "string" ? clip.thumbnailUrl.trim() : "";
@@ -884,7 +884,7 @@ export const ClipTimeline = memo(function ClipTimeline({
   return (
     <section
       className={cn(
-        "rounded-xl border border-white/[0.07] bg-white/[0.018] p-3 text-[var(--text)]",
+        "nokey rounded-xl border border-white/[0.07] bg-white/[0.018] p-3 text-[var(--text)]",
         activeDragKind && "select-none",
         className
       )}

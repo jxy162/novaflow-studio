@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildTimeline,
   formatTimelineTime,
+  hasExplicitClipSources,
   normalizeClip,
   reorderList,
+  resolveClipSourceIndices,
   type TimelineClipItem
 } from "@/lib/timeline";
 
@@ -309,5 +311,64 @@ describe("formatTimelineTime", () => {
     expect(formatTimelineTime(Number.NaN)).toBe("00:00");
     expect(formatTimelineTime(Number.POSITIVE_INFINITY)).toBe("00:00");
     expect(formatTimelineTime(Number.NEGATIVE_INFINITY)).toBe("00:00");
+  });
+});
+
+describe("resolveClipSourceIndices", () => {
+  it("keeps the legacy positional mapping when no explicit sourceIndex exists", () => {
+    expect(hasExplicitClipSources(undefined)).toBe(false);
+    expect(hasExplicitClipSources([{ trimStart: 1 }, { trimStart: 2 }])).toBe(false);
+    expect(hasExplicitClipSources([{ sourceIndex: "abc" }, { sourceIndex: -1 }])).toBe(false);
+    expect(resolveClipSourceIndices([{ trimStart: 1 }], 3)).toEqual([
+      { clipIndex: 0, sourceIndex: 0 },
+      { clipIndex: 1, sourceIndex: 1 },
+      { clipIndex: 2, sourceIndex: 2 }
+    ]);
+    expect(resolveClipSourceIndices([], 2)).toEqual([
+      { clipIndex: 0, sourceIndex: 0 },
+      { clipIndex: 1, sourceIndex: 1 }
+    ]);
+  });
+
+  it("returns no clips when there are no incoming media", () => {
+    expect(resolveClipSourceIndices([{ sourceIndex: 0 }], 0)).toEqual([]);
+    expect(resolveClipSourceIndices([], -2)).toEqual([]);
+  });
+
+  it("uses explicit indices to split, duplicate, reorder and omit sources", () => {
+    const clips = [
+      { sourceIndex: 1, trimStart: 0 },
+      { sourceIndex: 0, trimStart: 1 },
+      { sourceIndex: 0, trimStart: 3 },
+      { sourceIndex: 0 },
+      { sourceIndex: 9 }
+    ];
+    expect(hasExplicitClipSources(clips)).toBe(true);
+    expect(resolveClipSourceIndices(clips, 2)).toEqual([
+      { clipIndex: 0, sourceIndex: 1 },
+      { clipIndex: 1, sourceIndex: 0 },
+      { clipIndex: 2, sourceIndex: 0 },
+      { clipIndex: 3, sourceIndex: 0 }
+    ]);
+  });
+
+  it("requires a fully valid explicit config and otherwise keeps the legacy positional path", () => {
+    expect(hasExplicitClipSources([{ trimStart: 1 }, { sourceIndex: 1 }])).toBe(false);
+    expect(hasExplicitClipSources([{ sourceIndex: "1" }, null, { sourceIndex: 0 }])).toBe(false);
+    expect(hasExplicitClipSources([{ sourceIndex: "1" }, { sourceIndex: 0 }])).toBe(true);
+    expect(
+      resolveClipSourceIndices([{ sourceIndex: "1" }, { sourceIndex: 0 }], 2)
+    ).toEqual([
+      { clipIndex: 0, sourceIndex: 1 },
+      { clipIndex: 1, sourceIndex: 0 }
+    ]);
+    // Mixed configs do not silently lose their first clip: both entries stay
+    // on the legacy positional mapping.
+    expect(
+      resolveClipSourceIndices([{ sourceIndex: "1" }, null, { sourceIndex: 0 }], 2)
+    ).toEqual([
+      { clipIndex: 0, sourceIndex: 0 },
+      { clipIndex: 1, sourceIndex: 1 }
+    ]);
   });
 });

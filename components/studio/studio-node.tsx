@@ -68,7 +68,11 @@ export const StudioFlowNode = memo(function StudioFlowNode({ id, data, selected 
   const portSignature = `${inputPorts.map((port) => `${port.id}:${port.dataType}`).join(",")}|${outputPorts.map((port) => `${port.id}:${port.dataType}`).join(",")}`;
 
   useEffect(() => {
-    updateNodeInternals(id);
+    // Do not force an early measurement before React Flow's fitView has seen
+    // every node; updating internals after the first paint keeps both the
+    // initial fit and handle positions correct.
+    const timer = window.setTimeout(() => updateNodeInternals(id), 120);
+    return () => window.clearTimeout(timer);
   }, [id, portSignature, updateNodeInternals]);
 
   const updateConfig = actions?.updateConfig;
@@ -162,7 +166,7 @@ export const StudioFlowNode = memo(function StudioFlowNode({ id, data, selected 
           <button
             type="button"
             className={cn(
-              "nodrag grid size-5 shrink-0 place-items-center rounded-md text-[var(--subtle)] transition hover:bg-[var(--accent)]/[0.12] hover:text-[var(--accent)]",
+              "nodrag nokey grid size-5 shrink-0 place-items-center rounded-md text-[var(--subtle)] transition hover:bg-[var(--accent)]/[0.12] hover:text-[var(--accent)]",
               selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
             )}
             title="聚焦编辑（放大并居中节点）"
@@ -255,11 +259,10 @@ function StudioNodeTimelinePreview({ nodeId, transition }: { nodeId: string; tra
     );
   }
   return (
-    <div
-      className="nodrag nopan cursor-default"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-    >
+    // Only the embedded transport / scrubber are `nodrag`; the surrounding
+    // header and empty padding stay available so the node can still be dragged
+    // from its clip preview instead of being swallowed by the whole wrapper.
+    <div className="cursor-default">
       <ClipTimeline clips={timelineClips} transition={transition} compact />
     </div>
   );

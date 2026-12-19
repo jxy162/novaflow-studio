@@ -2161,7 +2161,7 @@ export const CameraPrevisStage = memo(function CameraPrevisStage({
       <div
         ref={rootRef}
         data-camera-previs="compact"
-        className="relative h-[150px] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black"
+        className="nokey relative h-[150px] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black"
       >
         {!visible ? (
           <div className="pointer-events-none absolute inset-0 grid place-items-center bg-[#07090e] text-[9px] text-white/35">
@@ -2226,7 +2226,7 @@ export const CameraPrevisStage = memo(function CameraPrevisStage({
 
   /* ------------------------------ full：完整预演台 ------------------------------ */
   return (
-    <div className="space-y-4">
+    <div className="nokey space-y-4">
       <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-black">
         <div className="relative aspect-[16/10]">
           <div ref={mountRef} className="absolute inset-0" />

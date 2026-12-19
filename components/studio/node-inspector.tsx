@@ -54,7 +54,11 @@ import {
   type ProviderPublic
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import type { TimelineClipItem } from "@/lib/timeline";
+import {
+  hasExplicitClipSources,
+  resolveClipSourceIndices,
+  type TimelineClipItem
+} from "@/lib/timeline";
 import type { StudioAsset, StudioNode } from "./types";
 import { ImageSourceFields } from "./image-input-fields";
 import { CameraPrevisStage } from "./camera-previs";
@@ -88,6 +92,7 @@ export function NodeInspector({
   onToggleFocus,
   expanded = false,
   onToggleExpanded,
+  onOpenWorkbench,
   timelineClips,
   onReorderClips,
   editable = true
@@ -106,6 +111,7 @@ export function NodeInspector({
   onToggleFocus?: () => void;
   expanded?: boolean;
   onToggleExpanded?: () => void;
+  onOpenWorkbench?: () => void | Promise<void>;
   timelineClips?: TimelineClipItem[];
   onReorderClips?: (fromIndex: number, toIndex: number) => void;
   editable?: boolean;
@@ -137,7 +143,7 @@ export function NodeInspector({
   return (
     <div className="flex h-full w-full min-w-0 flex-1 flex-col bg-[#0e1013]">
       <div className="border-b border-white/[0.065] p-4">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           <span
             className="grid size-9 shrink-0 place-items-center rounded-xl"
             style={{ background: `${definition.color}12`, color: definition.color }}
@@ -148,14 +154,36 @@ export function NodeInspector({
             <div className="truncate text-xs font-medium">{definition.label}</div>
             <div className="mt-0.5 text-[9px] uppercase tracking-[0.12em] text-[var(--subtle)]">{node.id}</div>
           </div>
+          <button
+            onClick={onDelete}
+            className="nokey grid size-7 shrink-0 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
+            title="删除节点"
+          >
+            <Trash2 className="size-3.5" />
+          </button>
+          {onClose ? (
+            <button
+              onClick={onClose}
+              className="nokey grid size-7 shrink-0 place-items-center rounded-lg text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white"
+              title="关闭节点编辑"
+              aria-label="关闭节点编辑"
+            >
+              <X className="size-4" />
+            </button>
+          ) : null}
+        </div>
+        {onToggleFocus || onOpenWorkbench || onToggleExpanded ? (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
           {onToggleFocus ? (
             <button
+              type="button"
               onClick={onToggleFocus}
+              data-testid="node-inspector-focus"
               className={cn(
-                "flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[9px] font-medium whitespace-nowrap transition",
+                "nokey flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border px-2 text-[9px] font-medium whitespace-nowrap transition",
                 focused
-                  ? "bg-[var(--accent)]/[0.12] text-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
-                  : "text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white"
+                  ? "border-[var(--accent)]/35 bg-[var(--accent)]/[0.12] text-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
+                  : "border-white/[0.09] bg-white/[0.025] text-[var(--muted)] hover:border-white/[0.18] hover:text-white"
               )}
               title={focused ? "退出聚焦编辑" : "聚焦编辑（放大并居中节点）"}
               aria-label={focused ? "退出聚焦编辑" : "聚焦编辑"}
@@ -164,37 +192,39 @@ export function NodeInspector({
               {focused ? "退出聚焦" : "聚焦编辑"}
             </button>
           ) : null}
+          {onOpenWorkbench ? (
+            <button
+              type="button"
+              onClick={() => void onOpenWorkbench()}
+              className="nokey flex h-7 flex-1 shrink-0 items-center justify-center gap-1 rounded-lg border border-[#ffb86b]/30 bg-[#ffb86b]/[0.11] px-2.5 text-[9px] font-semibold whitespace-nowrap text-[#ffcf9e] transition hover:border-[#ffb86b]/50 hover:bg-[#ffb86b]/[0.17]"
+              title="打开独立的全屏剪辑工作台：实时预览、分割片段、多轨、音乐与导出设置"
+              aria-label="打开剪辑工作台"
+              data-testid="open-edit-workbench"
+            >
+              <Clapperboard className="size-3.5" />
+              剪辑工作台
+            </button>
+          ) : null}
           {onToggleExpanded ? (
             <button
               type="button"
               onClick={onToggleExpanded}
               className={cn(
-                "flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[9px] font-medium whitespace-nowrap transition",
+                "nokey flex h-7 shrink-0 items-center justify-center gap-1 rounded-lg border px-2 text-[9px] font-medium whitespace-nowrap transition",
                 expanded
-                  ? "bg-[var(--accent)]/[0.12] text-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
-                  : "text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white"
+                  ? "border-[var(--accent)]/35 bg-[var(--accent)]/[0.12] text-[var(--accent)] hover:bg-[var(--accent)]/[0.18]"
+                  : "border-white/[0.09] bg-white/[0.025] text-[var(--muted)] hover:border-white/[0.18] hover:text-white"
               )}
-              title={expanded ? "退出全屏编辑（Esc）" : "全屏编辑：放大时间线 / 运镜舞台的操作空间"}
-              aria-label={expanded ? "退出全屏编辑" : "全屏编辑"}
+              title={expanded ? "退出全屏预演（Esc）" : "全屏预演：在整屏画布上观察运镜轨迹与舞台"}
+              aria-label={expanded ? "退出全屏预演" : "全屏预演"}
               data-testid="node-inspector-expand"
             >
               {expanded ? <Shrink className="size-3.5" /> : <Expand className="size-3.5" />}
               {expanded ? "退出全屏" : "全屏编辑"}
             </button>
           ) : null}
-          <button
-            onClick={onDelete}
-            className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-red-500/[0.08] hover:text-red-400"
-            title="删除节点"
-          >
-            <Trash2 className="size-3.5" />
-          </button>
-          {onClose ? (
-            <button onClick={onClose} className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] hover:bg-white/[0.05] hover:text-white" title="关闭节点编辑" aria-label="关闭节点编辑">
-              <X className="size-4" />
-            </button>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </div>
 
       <div className="scrollbar-thin flex-1 space-y-5 overflow-y-auto p-4">
@@ -877,12 +907,23 @@ function TimelineFields({
   onChange: (patch: Record<string, unknown>) => void;
 }) {
   const audioAssets = assets.filter((asset) => asset.kind === "audio");
-  const clips = (Array.isArray(config.clips) ? config.clips : []).filter(
-    (item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item)
-  );
+  const rawClips = Array.isArray(config.clips) ? config.clips : [];
+  const resolvedClipIndices = hasExplicitClipSources(rawClips)
+    ? resolveClipSourceIndices(rawClips, Number.MAX_SAFE_INTEGER)
+    : [];
   function updateClip(index: number, patch: Record<string, unknown>) {
-    const next = Array.from({ length: Math.max(clipCount, clips.length) }, (_, i) => ({ ...(clips[i] || {}) }));
-    next[index] = { ...next[index], ...patch };
+    // ClipTimeline indexes the resolved timeline (which can skip malformed
+    // imported segments). Map that display index back to the persisted config
+    // slot in explicit mode so edits never land on a neighbouring segment.
+    const rawIndex = hasExplicitClipSources(rawClips)
+      ? resolvedClipIndices[index]?.clipIndex ?? index
+      : index;
+    const next = Array.from({ length: Math.max(clipCount, rawClips.length) }, (_, i) => ({
+      ...(rawClips[i] && typeof rawClips[i] === "object" && !Array.isArray(rawClips[i])
+        ? (rawClips[i] as Record<string, unknown>)
+        : {})
+    }));
+    next[rawIndex] = { ...(next[rawIndex] || {}), ...patch };
     onChange({ clips: next });
   }
   return (
@@ -1053,9 +1094,10 @@ function TimelineClipJson({
   const initial = Array.isArray(config.clips) ? JSON.stringify(config.clips, null, 2) : "[]";
   const [value, setValue] = useState(initial);
   const [invalid, setInvalid] = useState(false);
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
-    if (!invalid) setValue(Array.isArray(config.clips) ? JSON.stringify(config.clips, null, 2) : "[]");
-  }, [config.clips, invalid]);
+    if (!invalid && !focused) setValue(Array.isArray(config.clips) ? JSON.stringify(config.clips, null, 2) : "[]");
+  }, [config.clips, focused, invalid]);
   return (
     <Field label="逐片段参数（JSON）" hint={invalid ? "JSON 格式错误" : "按输入顺序"}>
       <Textarea
@@ -1071,6 +1113,8 @@ function TimelineClipJson({
             setInvalid(true);
           }
         }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         className={cn("min-h-32 font-mono text-[9px] leading-4", invalid && "border-red-400/35")}
         spellCheck={false}
         placeholder={'[{"trimStart":0,"trimEnd":5,"speed":1,"volume":1,"muted":false,"transition":"fade"}]'}
@@ -1090,9 +1134,10 @@ function AllConfigJson({
 }) {
   const [value, setValue] = useState(() => JSON.stringify(config, null, 2));
   const [invalid, setInvalid] = useState(false);
+  const [focused, setFocused] = useState(false);
   useEffect(() => {
-    if (!invalid) setValue(JSON.stringify(config, null, 2));
-  }, [config, invalid]);
+    if (!invalid && !focused) setValue(JSON.stringify(config, null, 2));
+  }, [config, focused, invalid]);
   return (
     <div className="rounded-xl border border-white/[0.075] bg-white/[0.015] p-3">
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -1136,6 +1181,8 @@ function AllConfigJson({
             setInvalid(true);
           }
         }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         className={cn("min-h-56 font-mono text-[9px] leading-4", invalid && "border-red-400/35")}
         spellCheck={false}
       />
@@ -1157,14 +1204,15 @@ function ExtraJson({
       : "{}";
   const [value, setValue] = useState(initial);
   const [invalid, setInvalid] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   useEffect(() => {
     const next =
       config.extra && typeof config.extra === "object" && !Array.isArray(config.extra)
         ? JSON.stringify(config.extra, null, 2)
         : "{}";
-    if (!invalid) setValue(next);
-  }, [config.extra, invalid]);
+    if (!invalid && !focused) setValue(next);
+  }, [config.extra, focused, invalid]);
 
   return (
     <Field label="高级参数（JSON）" hint={invalid ? "JSON 格式错误" : "原样传给模型"}>
@@ -1181,6 +1229,8 @@ function ExtraJson({
             setInvalid(true);
           }
         }}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         className={cn("min-h-24 font-mono text-[10px] leading-5", invalid && "border-red-400/35")}
         spellCheck={false}
       />

@@ -69,6 +69,7 @@ import {
   incomingVideoSources,
   timelineDependencySignature
 } from "@/components/studio/timeline-derived";
+import { hasExplicitClipSources, reorderList } from "@/lib/timeline";
 import { ShareDialog } from "@/components/studio/share-dialog";
 import type { StudioAsset, StudioNode, StudioNodeData } from "@/components/studio/types";
 
@@ -100,7 +101,7 @@ const NODE_WIDTH = 248;
 const NODE_HEIGHT = 150;
 const FLOATING_PANEL_WIDTH = 400;
 const FLOATING_PANEL_MAX_HEIGHT = 720;
-const FIT_VIEW_OPTIONS = { padding: 0.26, maxZoom: 1 };
+const FIT_VIEW_OPTIONS = { padding: 0.12, maxZoom: 1 };
 const SNAP_GRID: [number, number] = [10, 10];
 const PRO_OPTIONS = { hideAttribution: true };
 const MINIMAP_STYLE: CSSProperties = { width: 120, height: 78 };
@@ -155,6 +156,7 @@ export function StudioClient(props: {
   currentUser: { id: string; username: string; name: string; role: string };
   canEdit: boolean;
   accessRole: string;
+  initialSelectedNodeId?: string | null;
 }) {
   return (
     <ReactFlowProvider>
@@ -169,7 +171,8 @@ function StudioEditor({
   initialAssets,
   currentUser,
   canEdit,
-  accessRole
+  accessRole,
+  initialSelectedNodeId = null
 }: {
   workflow: WorkflowProp;
   providers: ProviderPublic[];
@@ -177,6 +180,7 @@ function StudioEditor({
   currentUser: { id: string; username: string; name: string; role: string };
   canEdit: boolean;
   accessRole: string;
+  initialSelectedNodeId?: string | null;
 }) {
   const initialNodes = useMemo<StudioNode[]>(
     () =>
@@ -185,6 +189,7 @@ function StudioEditor({
         type: node.type,
         position: node.position,
         style: { width: NODE_WIDTH },
+        selected: node.id === initialSelectedNodeId,
         data: {
           label: node.data.label,
           config: node.data.config,
@@ -193,7 +198,7 @@ function StudioEditor({
           runStatus: "idle"
         }
       })),
-    [workflow.graph.nodes]
+    [initialSelectedNodeId, workflow.graph.nodes]
   );
   const initialEdges = useMemo<Edge[]>(
     () => workflow.graph.edges.map((edge) => decorateEdge(edge)),
@@ -203,7 +208,7 @@ function StudioEditor({
   const [edges, setEdges, baseOnEdgesChange] = useEdgesState<Edge>(initialEdges);
   const [workflowName, setWorkflowName] = useState(workflow.name);
   const [version, setVersion] = useState(workflow.version);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(initialSelectedNodeId);
   const [dirty, setDirty] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error">("saved");
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -217,6 +222,7 @@ function StudioEditor({
   const [shareOpen, setShareOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [inspectorExpanded, setInspectorExpanded] = useState(false);
+  const [draggingNode, setDraggingNode] = useState(false);
   const [batchAddOpen, setBatchAddOpen] = useState(false);
   const [batchAddAnchor, setBatchAddAnchor] = useState({ x: 0, y: 0 });
   const [importOpen, setImportOpen] = useState(false);
@@ -228,7 +234,7 @@ function StudioEditor({
   const { screenToFlowPosition, fitView, getViewport, setViewport } = useReactFlow();
   const canvasRef = useRef<HTMLElement>(null);
   const preFocusViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
-  const selectedNodeIdRef = useRef<string | null>(null);
+  const selectedNodeIdRef = useRef<string | null>(initialSelectedNodeId);
   const focusedNodeIdRef = useRef<string | null>(null);
   const eventSourceRef = useRef<EventSource | null>(null);
   const historyRef = useRef<{ nodes: StudioNode[]; edges: Edge[] }[]>([]);
@@ -242,6 +248,8 @@ function StudioEditor({
   const versionRef = useRef(version);
   const initialRender = useRef(true);
   const lastHistoryTime = useRef(0);
+  const lastPointerWasPanelRef = useRef(false);
+  const didInitialFitRef = useRef(false);
 
   useEffect(() => { nodesRef.current = nodes; }, [nodes]);
   useEffect(() => { edgesRef.current = edges; }, [edges]);
@@ -264,6 +272,19 @@ function StudioEditor({
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    if (didInitialFitRef.current || !canvasSize.width || !canvasSize.height || !nodes.length) return;
+    // Fit once after the canvas and all custom nodes have been measured. This
+    // also recovers tall graphs that the automatic initial fit could not
+    // include when a node reported its size early.
+    const timer = window.setTimeout(() => {
+      if (didInitialFitRef.current) return;
+      didInitialFitRef.current = true;
+      if (focusedNodeIdRef.current || inspectorExpandedRef.current) return;
+      void fitView({ ...FIT_VIEW_OPTIONS, duration: 0 });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [canvasSize.height, canvasSize.width, fitView, nodes.length]);
   const selectedNode = useMemo(
     () => nodes.find((node) => node.id === selectedNodeId) || null,
     [nodes, selectedNodeId]
@@ -279,8 +300,14 @@ function StudioEditor({
   );
   const selectedTimelineClips = selectedNode ? timelineClipsByNode[selectedNode.id] ?? [] : [];
   const incomingVideoCount = selectedTimelineClips.length;
+  const selectedUsesExplicitClips =
+    Boolean(selectedNode) &&
+    (selectedNode?.data.nodeType === "edit" || selectedNode?.data.nodeType === "stitch") &&
+    hasExplicitClipSources(selectedNode?.data.config.clips);
   const selectedHasMultiVideoSource =
-    selectedNode && (selectedNode.data.nodeType === "edit" || selectedNode.data.nodeType === "stitch")
+    selectedNode &&
+    !selectedUsesExplicitClips &&
+    (selectedNode.data.nodeType === "edit" || selectedNode.data.nodeType === "stitch")
       ? incomingVideoSources(selectedNode.id, nodes, edges).some((source) => estimateVideoOutputs(source.sourceId, nodes) > 1)
       : false;
 
@@ -664,6 +691,36 @@ function StudioEditor({
     if (!canEdit || !selectedNodeId) return;
     const node = nodesRef.current.find((item) => item.id === selectedNodeId);
     if (!node) return;
+    const currentClips = Array.isArray(node.data.config.clips) ? node.data.config.clips : [];
+    if (hasExplicitClipSources(currentClips)) {
+      // Workbench clips reference sources by `sourceIndex`; reorder only the
+      // segment list so incoming graph edges keep matching those indices.
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= currentClips.length ||
+        toIndex >= currentClips.length
+      ) {
+        return;
+      }
+      pushHistory(true);
+      setNodes((current) =>
+        current.map((item) =>
+          item.id === selectedNodeId
+            ? {
+                ...item,
+                data: {
+                  ...item.data,
+                  config: { ...item.data.config, clips: reorderList(currentClips, fromIndex, toIndex) }
+                }
+              }
+            : item
+        )
+      );
+      markChanged();
+      return;
+    }
     const currentEdges = edgesRef.current;
     const sources = incomingVideoSources(selectedNodeId, nodesRef.current, currentEdges);
     if (sources.some((source) => estimateVideoOutputs(source.sourceId, nodesRef.current) > 1)) return;
@@ -728,21 +785,50 @@ function StudioEditor({
     setNodes((current) => current.map((node) => (node.selected ? { ...node, selected: false } : node)));
   }, [exitFocus, setNodes]);
 
+  const collapseInspectorExpanded = useCallback(() => {
+    inspectorExpandedRef.current = false;
+    setInspectorExpanded(false);
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLInputElement ||
+      active instanceof HTMLTextAreaElement ||
+      active instanceof HTMLSelectElement
+    ) {
+      active.blur();
+    }
+  }, []);
+
+  const toggleInspectorExpanded = useCallback(() => {
+    if (!inspectorExpandedRef.current && focusedNodeIdRef.current) exitFocus();
+    const next = !inspectorExpandedRef.current;
+    inspectorExpandedRef.current = next;
+    setInspectorExpanded(next);
+    if (!next) {
+      const active = document.activeElement;
+      if (
+        active instanceof HTMLInputElement ||
+        active instanceof HTMLTextAreaElement ||
+        active instanceof HTMLSelectElement
+      ) {
+        active.blur();
+      }
+    }
+  }, [exitFocus]);
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       const target = event.target as HTMLElement;
-      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable) return;
       if (inspectorExpandedRef.current) {
         // Capture phase: prevent React Flow / other canvas Escape handlers
         // from clearing the node selection before the full-screen panel can
         // collapse back to its normal floating size.
         event.preventDefault();
         event.stopPropagation();
-        inspectorExpandedRef.current = false;
-        setInspectorExpanded(false);
+        collapseInspectorExpanded();
         return;
       }
+      if (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable) return;
       if (focusedNodeIdRef.current) {
         event.preventDefault();
         event.stopPropagation();
@@ -755,7 +841,52 @@ function StudioEditor({
     };
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [closeEditor, exitFocus]);
+  }, [closeEditor, collapseInspectorExpanded, exitFocus]);
+
+  // React Flow deletes the selected node on a global Delete/Backspace press.
+  // Its built-in input guard cannot see that the last interaction happened on
+  // a timeline trim handle / 3D preview (those are focusable or cancel focus
+  // on pointerdown). Track the interaction region so Delete inside any
+  // inspector, compact preview or canvas control never removes the node.
+  useEffect(() => {
+    const pointerHandler = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target || typeof target.closest !== "function") return;
+      const shielded = Boolean(
+        target.closest(
+          '[role="dialog"], .nokey, .react-flow__controls, .react-flow__minimap, .react-flow__panel'
+        )
+      );
+      const onCanvas = Boolean(target.closest(".react-flow"));
+      lastPointerWasPanelRef.current = shielded || !onCanvas;
+    };
+    document.addEventListener("pointerdown", pointerHandler, true);
+    return () => document.removeEventListener("pointerdown", pointerHandler, true);
+  }, []);
+
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      if (event.key !== "Delete" && event.key !== "Backspace") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName) || target.isContentEditable)
+      ) {
+        return;
+      }
+      const targetIsShielded = Boolean(
+        target?.closest?.(
+          '.nokey, [role="dialog"], .react-flow__controls, .react-flow__minimap, .react-flow__panel'
+        )
+      );
+      if (lastPointerWasPanelRef.current || targetIsShielded) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
+    };
+    window.addEventListener("keydown", handler, true);
+    return () => window.removeEventListener("keydown", handler, true);
+  }, []);
 
   useEffect(() => {
     if (!selectedNodeId) return;
@@ -986,8 +1117,26 @@ function StudioEditor({
   );
 
   const handleNodeDragStart = useCallback(() => {
+    setDraggingNode(true);
     pushHistory();
   }, [pushHistory]);
+
+  const handleNodeDragStop = useCallback(() => {
+    setDraggingNode(false);
+    markChanged();
+  }, [markChanged]);
+
+  const openEditWorkbench = useCallback(async () => {
+    const nodeId = selectedNodeIdRef.current;
+    if (!nodeId) return;
+    if (canEdit) {
+      const saved = await saveWorkflow(true);
+      if (!saved) return;
+    }
+    setInspectorExpanded(false);
+    inspectorExpandedRef.current = false;
+    router.push(`/studio/${workflow.id}/edit/${nodeId}`);
+  }, [canEdit, router, saveWorkflow, workflow.id]);
 
   const handleDrop = useCallback(
     (event: React.DragEvent) => {
@@ -1103,7 +1252,9 @@ function StudioEditor({
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
             onNodeDragStart={handleNodeDragStart}
-            onNodeDragStop={markChanged}
+            onNodeDragStop={handleNodeDragStop}
+            onSelectionDragStart={handleNodeDragStart}
+            onSelectionDragStop={handleNodeDragStop}
             onNodeDoubleClick={handleNodeDoubleClick}
             nodesDraggable={!focusedNodeId}
             onSelectionChange={handleSelectionChange}
@@ -1111,7 +1262,7 @@ function StudioEditor({
             onDragOver={handleDragOver}
             fitView
             fitViewOptions={FIT_VIEW_OPTIONS}
-            minZoom={0.2}
+            minZoom={0.05}
             maxZoom={1.6}
             snapToGrid
             snapGrid={SNAP_GRID}
@@ -1170,12 +1321,12 @@ function StudioEditor({
             <button
               type="button"
               aria-label="收起全屏编辑"
-              className="absolute inset-0 z-30 cursor-default bg-black/55 backdrop-blur-[2px]"
-              onClick={() => setInspectorExpanded(false)}
+              className="fixed inset-0 z-[60] cursor-default bg-black/65 backdrop-blur-[3px]"
+              onClick={collapseInspectorExpanded}
             />
           ) : null}
 
-          {selectedNode ? (
+          {selectedNode && !draggingNode ? (
             <FloatingNodePanelFrame
               selectedNode={selectedNode}
               canvasSize={canvasSize}
@@ -1183,6 +1334,7 @@ function StudioEditor({
               expanded={inspectorExpanded}
             >
               <NodeInspector
+                key={selectedNode.id}
                 node={selectedNode}
                 providers={providers}
                 assets={assets}
@@ -1195,8 +1347,17 @@ function StudioEditor({
                 onClose={closeEditor}
                 focused={focusedNodeId === selectedNode.id}
                 onToggleFocus={() => (focusedNodeId === selectedNode.id ? exitFocus() : enterFocus(selectedNode.id))}
+                onOpenWorkbench={
+                  selectedNode.data.nodeType === "edit" || selectedNode.data.nodeType === "stitch"
+                    ? openEditWorkbench
+                    : undefined
+                }
                 expanded={inspectorExpanded}
-                onToggleExpanded={() => setInspectorExpanded((value) => !value)}
+                onToggleExpanded={
+                  selectedNode.data.nodeType === "camera"
+                    ? toggleInspectorExpanded
+                    : undefined
+                }
                 timelineClips={selectedTimelineClips}
                 onReorderClips={canEdit && !selectedHasMultiVideoSource ? reorderSelectedClips : undefined}
                 editable={canEdit}
@@ -1276,24 +1437,39 @@ function FloatingNodePanelFrame({
   const floatingPanelStyle = useMemo<CSSProperties | null>(() => {
     const width = canvasSize.width;
     const height = canvasSize.height;
-    const nodeType = selectedNode.data.nodeType;
-    const isWide = nodeType === "edit" || nodeType === "stitch" || nodeType === "camera";
-    const preferredWidth = nodeType === "camera" ? 820 : nodeType === "edit" || nodeType === "stitch" ? 980 : FLOATING_PANEL_WIDTH;
-    const preferredHeight = isWide ? 860 : FLOATING_PANEL_MAX_HEIGHT;
     if (expanded) {
-      if (!width || !height) return { inset: 12 };
-      return { left: 12, top: 12, width: Math.max(320, width - 24), height: Math.max(320, height - 24) };
+      // Camera preview expands to the real viewport (not just the canvas
+      // column) so the primary header / node palette never squeeze its stage.
+      return {
+        position: "fixed",
+        left: 12,
+        top: 12,
+        width: "calc(100vw - 24px)",
+        height: "calc(100dvh - 24px)",
+        zIndex: 70
+      };
     }
     if (!width || !height) {
-      return { right: 16, top: 74, width: preferredWidth, height: preferredHeight };
+      return { right: 16, top: 74, width: FLOATING_PANEL_WIDTH, height: FLOATING_PANEL_MAX_HEIGHT };
     }
     if (width < 760) {
-      return { left: 12, right: 12, bottom: 12, height: Math.min(640, Math.max(320, height - 24)) };
+      // Keep a compact bottom sheet so the canvas above stays usable on
+      // narrow windows instead of turning the inspector into a full-screen
+      // overlay that hides every node.
+      return {
+        left: 12,
+        right: 12,
+        bottom: 12,
+        height: Math.min(520, Math.max(260, Math.round(height * 0.5)))
+      };
     }
     const margin = 16;
     const gap = 18;
-    const panelWidth = Math.min(preferredWidth, Math.max(340, width - margin * 2));
-    const panelHeight = Math.min(preferredHeight, Math.max(360, height - margin * 2));
+    // Keep normal-mode inspectors compact. Video editing moved to its own
+    // full-screen workbench, so the floating panel must not eat the canvas or
+    // cover nodes while they are being arranged.
+    const panelWidth = Math.min(FLOATING_PANEL_WIDTH, Math.max(240, width - margin * 2));
+    const panelHeight = Math.min(FLOATING_PANEL_MAX_HEIGHT, Math.max(360, height - margin * 2));
     const scale = viewport.zoom;
     const nodeLeft = selectedNode.position.x * scale + viewport.x;
     const nodeTop = selectedNode.position.y * scale + viewport.y;
@@ -1326,7 +1502,7 @@ function FloatingNodePanelFrame({
     <div
       className={cn(
         "absolute z-40 flex overflow-hidden rounded-[22px] border bg-[#0e1013]/96 shadow-[0_28px_90px_rgba(0,0,0,.68)] backdrop-blur-2xl transition-[border-color,box-shadow] duration-300",
-        expanded && "rounded-2xl bg-[#0e1013]/[0.985] shadow-[0_0_0_1px_rgba(198,255,74,.08),0_32px_120px_rgba(0,0,0,.8)]",
+        expanded && "fixed z-[70] rounded-2xl bg-[#0e1013]/[0.985] shadow-[0_0_0_1px_rgba(198,255,74,.08),0_32px_120px_rgba(0,0,0,.8)]",
         focusedNodeId === selectedNode.id
           ? "border-[var(--accent)]/30 shadow-[0_0_0_1px_rgba(198,255,74,.10),0_30px_100px_rgba(0,0,0,.74)]"
           : "border-white/[0.14]"

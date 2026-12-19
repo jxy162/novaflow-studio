@@ -22,6 +22,7 @@ import {
 import { assertSafeOutboundUrl } from "../lib/providers/http";
 import { generateImage, generateVideo, getProvider } from "../lib/providers";
 import { ensureConfiguredStorage, type StorageSettings } from "../lib/storage";
+import { resolveClipSourceIndices } from "../lib/timeline";
 import type { AssetRecord, NodeDataType, WorkflowGraph, WorkflowNode } from "../lib/types";
 import { GraphSchema, executionPlan, getNodePorts } from "../lib/workflow";
 import { estimateGenerationTokens, mergeUsage, type TokenUsage } from "../lib/token-usage";
@@ -414,12 +415,27 @@ async function renderTimeline(
   const faststart = configBoolean(node, "faststart", true);
 
   const probes = await Promise.all(videos.map((video) => probeMedia(video.localPath)));
-  const clipConfigs = (Array.isArray(node.data.config.clips) ? node.data.config.clips : [])
-    .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object" && !Array.isArray(item));
+  const clipConfigs = (Array.isArray(node.data.config.clips) ? node.data.config.clips : []).map((item) =>
+    item && typeof item === "object" && !Array.isArray(item) ? (item as Record<string, unknown>) : {}
+  );
+  // Legacy clips map positionally (one per incoming video). Workbench-written
+  // clips carry sourceIndex so a source can be split, duplicated, reordered or
+  // omitted without changing the graph. Both modes share this resolver with
+  // the editor timeline so previews and rendered output stay in sync.
+  const resolvedClips = resolveClipSourceIndices(clipConfigs, videos.length);
+  if (!resolvedClips.length) {
+    throw new Error(
+      mode === "stitch"
+        ? "视频拼接节点的时间线没有可用片段，请打开剪辑工作台重新添加素材"
+        : "视频剪辑节点的时间线没有可用片段，请打开剪辑工作台重新添加素材"
+    );
+  }
 
-  const clipData = videos.map((video, index) => {
-    const clip = clipConfigs[index] || {};
-    const sourceDuration = probes[index].durationSeconds || 5;
+  const clipData = resolvedClips.map(({ clipIndex, sourceIndex }) => {
+    const video = videos[sourceIndex];
+    const probe = probes[sourceIndex];
+    const clip = clipConfigs[clipIndex] || {};
+    const sourceDuration = probe.durationSeconds || 5;
     const trimStart = clamp(Number(clip.trimStart) || 0, 0, Math.max(0, sourceDuration - 0.05));
     const trimEnd = clip.trimEnd === undefined || clip.trimEnd === "" ? sourceDuration : clamp(Number(clip.trimEnd) || sourceDuration, trimStart + 0.05, sourceDuration);
     const speed = clamp(Number(clip.speed) || 1, 0.25, 4);
@@ -428,7 +444,8 @@ async function renderTimeline(
     const duration = Math.max(0.05, (trimEnd - trimStart) / speed);
     return {
       video,
-      probe: probes[index],
+      probe,
+      sourceIndex,
       trimStart,
       trimEnd,
       speed,
@@ -440,13 +457,20 @@ async function renderTimeline(
     };
   });
 
-  const totalDuration = clipData.reduce((sum, clip) => sum + clip.duration, 0);
-  let outputDuration = totalDuration;
-  if (transition !== "cut" && clipData.length > 1) {
-    for (let index = 1; index < clipData.length; index += 1) {
-      outputDuration -= Math.min(clipData[index].transitionDuration, clipData[index - 1].duration / 2, clipData[index].duration / 2);
-    }
+  const useTransitions = transition !== "cut" && clipData.length > 1;
+  // Video clip starts and xfade overlaps. Audio is laid out against the same
+  // plan so a transition can never leave the audio stream longer than (or
+  // ahead of) the rendered video.
+  const clipStarts: number[] = [0];
+  const boundaryOverlaps: number[] = [0];
+  for (let index = 1; index < clipData.length; index += 1) {
+    const overlap = useTransitions
+      ? Math.min(clipData[index].transitionDuration, clipData[index - 1].duration / 2, clipData[index].duration / 2)
+      : 0;
+    boundaryOverlaps[index] = overlap;
+    clipStarts[index] = clipStarts[index - 1] + clipData[index - 1].duration - overlap;
   }
+  const outputDuration = clipStarts[clipData.length - 1] + clipData[clipData.length - 1].duration;
   const args: string[] = ["-y"];
   for (const clip of clipData) args.push("-i", clip.video.localPath);
   let musicIndex = -1;
@@ -474,7 +498,6 @@ async function renderTimeline(
     );
   }
 
-  const useTransitions = transition !== "cut" && clipData.length > 1;
   if (useTransitions) {
     let current = "v0";
     let offset = clipData[0].duration;
@@ -512,9 +535,29 @@ async function renderTimeline(
         }
       }
       if (audioMode === "mix") {
-        audioFilters.push(`${clipData.map((_, index) => `[a${index}]`).join("")}amix=inputs=${clipData.length}:duration=longest:dropout_transition=0[acat]`);
+        // Keep each clip's original audio aligned with its video start instead
+        // of mixing every clip from t=0.
+        audioFilters.push(
+          clipData
+            .map((_, index) => `[a${index}]adelay=${Math.round(clipStarts[index] * 1000)}:all=1[ad${index}]`)
+            .join(";")
+        );
+        audioFilters.push(`${clipData.map((_, index) => `[ad${index}]`).join("")}amix=inputs=${clipData.length}:duration=longest:dropout_transition=0[acat]`);
       } else if (audioMode === "first") {
         audioFilters.push(`[a0]anull[acat]`);
+      } else if (useTransitions) {
+        // Use the same overlap as the video xfade at every boundary. This both
+        // keeps original audio in sync and makes the audio chain exactly
+        // `outputDuration` long.
+        let current = "a0";
+        for (let index = 1; index < clipData.length; index += 1) {
+          const out = `ac${index}`;
+          audioFilters.push(
+            `[${current}][a${index}]acrossfade=d=${boundaryOverlaps[index].toFixed(3)}:c1=tri:c2=tri[${out}]`
+          );
+          current = out;
+        }
+        audioFilters.push(`[${current}]anull[acat]`);
       } else {
         audioFilters.push(`${clipData.map((_, index) => `[a${index}]`).join("")}concat=n=${clipData.length}:v=0:a=1[acat]`);
       }
@@ -530,6 +573,13 @@ async function renderTimeline(
         currentAudio = "amixed";
       }
     }
+    // Pad short chains (`first`, silent clips) and trim long ones (concat/mix
+    // with transitions) to the exact rendered video duration before loudness
+    // and fade processing.
+    audioFilters.push(
+      `[${currentAudio}]apad=whole_dur=${outputDuration.toFixed(3)},atrim=0:${outputDuration.toFixed(3)},asetpts=PTS-STARTPTS[afill]`
+    );
+    currentAudio = "afill";
     if (normalizeAudio) {
       audioFilters.push(`[${currentAudio}]loudnorm=I=-16:TP=-1.5:LRA=11[anorm]`);
       currentAudio = "anorm";
@@ -542,7 +592,11 @@ async function renderTimeline(
       audioFilters.push(`[${currentAudio}]afade=t=out:st=${Math.max(0, outputDuration - fadeOut).toFixed(3)}:d=${fadeOut}[afout]`);
       currentAudio = "afout";
     }
-    audioFilters.push(`[${currentAudio}]anull[aout]`);
+    // loudnorm can add a small priming tail; trim/pad once more after every
+    // audio stage so the audio stream ends exactly at the video duration.
+    audioFilters.push(
+      `[${currentAudio}]apad=whole_dur=${outputDuration.toFixed(3)},atrim=0:${outputDuration.toFixed(3)},asetpts=PTS-STARTPTS,anull[aout]`
+    );
     audioLabel = "aout";
   }
   filters.push(...audioFilters);
@@ -581,8 +635,9 @@ async function renderTimeline(
     operation: mode,
     inputAssetIds: videos.map((video) => video.assetId),
     musicAssetId: music?.assetId || null,
-    clipSettings: clipData.map((clip) => ({
-      trimStart: clip.trimStart,
+      clipSettings: clipData.map((clip) => ({
+        sourceIndex: clip.sourceIndex,
+        trimStart: clip.trimStart,
       trimEnd: clip.trimEnd,
       speed: clip.speed,
       volume: clip.volume,

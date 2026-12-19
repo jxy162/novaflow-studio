@@ -10,9 +10,16 @@ import type { AssetRecord, ProviderPublic } from "@/lib/types";
 export const metadata = { title: "节点编辑器" };
 export const dynamic = "force-dynamic";
 
-export default async function StudioPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function StudioPage({
+  params,
+  searchParams
+}: {
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const user = await requirePageUser();
   const { id } = await params;
+  const queryParams = searchParams ? await searchParams : {};
   let workflow;
   try {
     workflow = await getWorkflowAccess(id, user);
@@ -43,13 +50,17 @@ export default async function StudioPage({ params }: { params: Promise<{ id: str
     createdAt: row.created_at,
     updatedAt: row.updated_at
   }));
+  const graph = GraphSchema.parse(workflow.graph);
+  const requestedNodeId = typeof queryParams.node === "string" ? queryParams.node : null;
+  const initialSelectedNodeId =
+    requestedNodeId && graph.nodes.some((node) => node.id === requestedNodeId) ? requestedNodeId : null;
   return (
     <StudioClient
       workflow={{
         id: workflow.id,
         name: workflow.name,
         description: workflow.description,
-        graph: GraphSchema.parse(workflow.graph),
+        graph,
         version: workflow.version,
         updatedAt: workflow.updated_at
       }}
@@ -58,6 +69,7 @@ export default async function StudioPage({ params }: { params: Promise<{ id: str
       currentUser={{ id: user.id, username: user.username, name: user.name, role: user.role }}
       canEdit={workflow.canEdit}
       accessRole={workflow.accessRole}
+      initialSelectedNodeId={initialSelectedNodeId}
     />
   );
 }
