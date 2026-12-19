@@ -13,6 +13,7 @@ import {
   X
 } from "lucide-react";
 import {
+  memo,
   useEffect,
   useMemo,
   useRef,
@@ -267,7 +268,7 @@ function ClipNumberField({
  * Trims use a local draft while dragging so the preview stays smooth even if
  * the parent commits asynchronously.
  */
-export function ClipTimeline({
+export const ClipTimeline = memo(function ClipTimeline({
   clips,
   transition,
   onChangeClip,
@@ -1371,4 +1372,4 @@ export function ClipTimeline({
       ) : null}
     </section>
   );
-}
+});

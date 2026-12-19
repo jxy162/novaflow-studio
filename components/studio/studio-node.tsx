@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect } from "react";
+import { createContext, memo, useCallback, useContext, useEffect } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import {
   AudioLines,
@@ -52,14 +52,14 @@ const PORT_COLORS: Record<NodeDataType, string> = {
 export type StudioNodeActions = {
   updateConfig: (nodeId: string, patch: Record<string, unknown>) => void;
   enterFocus: (nodeId: string) => void;
-  timelineClipsByNode: Record<string, TimelineClipItem[]>;
 };
 
 export const StudioNodeActionsContext = createContext<StudioNodeActions | null>(null);
+export const StudioNodeTimelineContext = createContext<Record<string, TimelineClipItem[]>>({});
+const EMPTY_TIMELINE_CLIPS: TimelineClipItem[] = [];
 
-export function StudioFlowNode({ id, data, selected }: NodeProps<StudioNode>) {
+export const StudioFlowNode = memo(function StudioFlowNode({ id, data, selected }: NodeProps<StudioNode>) {
   const actions = useContext(StudioNodeActionsContext);
-  const timelineClips = actions?.timelineClipsByNode[id] ?? [];
   const definition = NODE_DEFINITIONS[data.nodeType];
   const Icon = ICONS[data.nodeType] || Workflow;
   const config = data.config || {};
@@ -70,6 +70,14 @@ export function StudioFlowNode({ id, data, selected }: NodeProps<StudioNode>) {
   useEffect(() => {
     updateNodeInternals(id);
   }, [id, portSignature, updateNodeInternals]);
+
+  const updateConfig = actions?.updateConfig;
+  const handleCameraConfigChange = useCallback(
+    (patch: Record<string, unknown>) => {
+      updateConfig?.(id, patch);
+    },
+    [id, updateConfig]
+  );
 
   const summary =
     data.nodeType === "prompt"
@@ -180,19 +188,7 @@ export function StudioFlowNode({ id, data, selected }: NodeProps<StudioNode>) {
           </div>
         ) : null}
         {data.nodeType === "edit" || data.nodeType === "stitch" ? (
-          timelineClips.length ? (
-            <div
-              className="nodrag nopan cursor-default"
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={(event) => event.stopPropagation()}
-            >
-              <ClipTimeline clips={timelineClips} transition={String(config.transition || "cut")} compact />
-            </div>
-          ) : (
-            <div className="rounded-lg border border-dashed border-white/[0.08] px-2.5 py-2 text-[9px] leading-4 text-[var(--subtle)]">
-              连接视频输入后，在节点旁浮窗中修剪时间轴
-            </div>
-          )
+          <StudioNodeTimelinePreview nodeId={id} transition={String(config.transition || "cut")} />
         ) : null}
         {data.nodeType === "camera" ? (
           <div
@@ -204,7 +200,7 @@ export function StudioFlowNode({ id, data, selected }: NodeProps<StudioNode>) {
             <CameraPrevisStage
               compact
               config={config}
-              onChange={(patch) => actions?.updateConfig(id, patch)}
+              onChange={handleCameraConfigChange}
             />
           </div>
         ) : null}
@@ -244,6 +240,27 @@ export function StudioFlowNode({ id, data, selected }: NodeProps<StudioNode>) {
           </div>
         </div>
       ) : null}
+    </div>
+  );
+});
+
+function StudioNodeTimelinePreview({ nodeId, transition }: { nodeId: string; transition: string }) {
+  const timelineClipsByNode = useContext(StudioNodeTimelineContext);
+  const timelineClips = timelineClipsByNode[nodeId] ?? EMPTY_TIMELINE_CLIPS;
+  if (!timelineClips.length) {
+    return (
+      <div className="rounded-lg border border-dashed border-white/[0.08] px-2.5 py-2 text-[9px] leading-4 text-[var(--subtle)]">
+        连接视频输入后，在节点旁浮窗中修剪时间轴
+      </div>
+    );
+  }
+  return (
+    <div
+      className="nodrag nopan cursor-default"
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+    >
+      <ClipTimeline clips={timelineClips} transition={transition} compact />
     </div>
   );
 }

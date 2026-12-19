@@ -1,6 +1,6 @@
-﻿"use client";
+"use client";
 
-import { useMemo, useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   AudioLines,
   Camera,
@@ -37,7 +37,7 @@ const ICONS = {
 
 const ORDER: WorkflowNodeType[] = ["prompt", "imageInput", "imageGen", "videoInput", "audioInput", "video", "edit", "camera", "stitch", "extractFrame", "output"];
 
-export function NodePalette({
+export const NodePalette = memo(function NodePalette({
   onAdd,
   onClose
 }: {
@@ -98,7 +98,7 @@ export function NodePalette({
       </div>
     </div>
   );
-}
+});
 
 function PaletteItem({
   type,

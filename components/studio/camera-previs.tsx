@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
@@ -1639,7 +1639,7 @@ function rebuildTrail(runtime: StudioRuntime, curve: THREE.CatmullRomCurve3, u: 
 /* 组件                                                                */
 /* ------------------------------------------------------------------ */
 
-export function CameraPrevisStage({
+export const CameraPrevisStage = memo(function CameraPrevisStage({
   config,
   onChange,
   compact = false
@@ -1659,7 +1659,13 @@ export function CameraPrevisStage({
   const shortPreset = presetLabel.split(" ")[0];
 
   const mountRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
   const runtimeRef = useRef<StudioRuntime | null>(null);
+  const controllerRef = useRef<{
+    startLoop: () => void;
+    stopLoop: () => void;
+    requestRender: () => void;
+  } | null>(null);
   const keyframesRef = useRef<CameraKeyframe[]>(keyframes);
   const durationRef = useRef(duration);
   const playingRef = useRef(false);
@@ -1668,11 +1674,58 @@ export function CameraPrevisStage({
   const [playing, setPlaying] = useState(false);
   const [throughCamera, setThroughCamera] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  // Compact previews are expensive WebGL scenes: defer mounting until the node
+  // is near the viewport, and unmount when it scrolls far away. Full-size
+  // previews (the inspector) are always mounted because they are singular.
+  const [visible, setVisible] = useState(!compact);
+  const shouldMount = !compact || visible;
 
   keyframesRef.current = keyframes;
   durationRef.current = duration;
   playingRef.current = playing;
   throughRef.current = compact ? false : throughCamera;
+
+  useEffect(() => {
+    if (!compact) {
+      setVisible(true);
+      return;
+    }
+    const root = rootRef.current;
+    if (!root || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const clearTimer = () => {
+      if (timer !== null) {
+        clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (entry?.isIntersecting) {
+          // Let React Flow finish its initial paint before initialising WebGL.
+          if (timer === null) {
+            timer = setTimeout(() => {
+              timer = null;
+              setVisible(true);
+            }, 60);
+          }
+        } else {
+          clearTimer();
+          setVisible(false);
+        }
+      },
+      { rootMargin: "400px 400px 400px 400px" }
+    );
+    observer.observe(root);
+    return () => {
+      observer.disconnect();
+      clearTimer();
+    };
+  }, [compact]);
 
   const emit = (patch: Record<string, unknown>) => {
     onChange?.(patch);
@@ -1681,7 +1734,7 @@ export function CameraPrevisStage({
   /* ---------------------------- 渲染器与动画循环 ---------------------------- */
   useEffect(() => {
     const mount = mountRef.current;
-    if (!mount) return;
+    if (!mount || !shouldMount) return;
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#07090e");
     scene.fog = new THREE.Fog("#07090e", 14, 34);
@@ -1739,26 +1792,21 @@ export function CameraPrevisStage({
     };
     runtimeRef.current = runtime;
 
-    const resize = () => {
-      const width = Math.max(1, mount.clientWidth);
-      const height = Math.max(1, mount.clientHeight);
-      renderer.setSize(width, height, false);
-      editorCamera.aspect = width / height;
-      shotCamera.aspect = width / height;
-      editorCamera.updateProjectionMatrix();
-      shotCamera.updateProjectionMatrix();
-    };
-    const observer = new ResizeObserver(resize);
-    observer.observe(mount);
-    resize();
-
     const targetVec = new THREE.Vector3();
     const splinePos = new THREE.Vector3();
     let raf = 0;
+    let pendingRender = 0;
+    let loopRunning = false;
     let last = performance.now();
     let uiClock = 0;
+    let controlsInteracting = false;
+    let settleUntil = 0;
 
-    const animate = (now: number) => {
+    // A single render pass. Previously this ran permanently at 60fps for every
+    // camera node (even paused compact previews), keeping the main thread and
+    // GPU busy whenever a canvas contained camera nodes. Now frames are drawn
+    // on demand; a RAF loop only runs while playing or orbiting.
+    const drawFrame = (now: number) => {
       const delta = Math.min(0.1, Math.max(0, (now - last) / 1000));
       last = now;
       const activePlaying = playingRef.current;
@@ -1830,15 +1878,77 @@ export function CameraPrevisStage({
 
       controls?.update();
       renderer.render(scene, throughView ? shotCamera : editorCamera);
-      raf = requestAnimationFrame(animate);
     };
-    raf = requestAnimationFrame(animate);
+
+    const loop = (now: number) => {
+      drawFrame(now);
+      if (playingRef.current || controlsInteracting || now < settleUntil) {
+        raf = requestAnimationFrame(loop);
+      } else {
+        loopRunning = false;
+        raf = 0;
+      }
+    };
+    const startLoop = () => {
+      if (loopRunning) return;
+      loopRunning = true;
+      last = performance.now();
+      raf = requestAnimationFrame(loop);
+    };
+    const stopLoop = () => {
+      loopRunning = false;
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+    };
+    const requestRender = () => {
+      if (loopRunning || pendingRender) return;
+      pendingRender = requestAnimationFrame((now) => {
+        pendingRender = 0;
+        drawFrame(now);
+      });
+    };
+
+    const onControlsStart = () => {
+      controlsInteracting = true;
+      startLoop();
+    };
+    const onControlsEnd = () => {
+      controlsInteracting = false;
+      settleUntil = performance.now() + 420;
+      startLoop();
+    };
+    if (controls) {
+      controls.addEventListener("start", onControlsStart);
+      controls.addEventListener("end", onControlsEnd);
+    }
+    controllerRef.current = { startLoop, stopLoop, requestRender };
+
+    const resize = () => {
+      const width = Math.max(1, mount.clientWidth);
+      const height = Math.max(1, mount.clientHeight);
+      renderer.setSize(width, height, false);
+      editorCamera.aspect = width / height;
+      shotCamera.aspect = width / height;
+      editorCamera.updateProjectionMatrix();
+      shotCamera.updateProjectionMatrix();
+      requestRender();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(mount);
+    resize();
+    requestRender();
 
     return () => {
-      cancelAnimationFrame(raf);
+      stopLoop();
+      cancelAnimationFrame(pendingRender);
       observer.disconnect();
+      if (controls) {
+        controls.removeEventListener("start", onControlsStart);
+        controls.removeEventListener("end", onControlsEnd);
+      }
       runtime.controls?.dispose();
       runtimeRef.current = null;
+      controllerRef.current = null;
       disposeObject(scene);
       scene.environment = null;
       scene.clear();
@@ -1847,10 +1957,14 @@ export function CameraPrevisStage({
       renderer.forceContextLoss();
       if (renderer.domElement.parentElement === mount) mount.removeChild(renderer.domElement);
     };
-  }, [compact]);
+  }, [compact, shouldMount]);
 
   /* ------------------------------ 轨迹实时重建 ------------------------------ */
   useEffect(() => {
+    // Coalesce rapid camera-config edits (typing duration/intensity/keyframes)
+    // instead of rebuilding TubeGeometry + labels for every keystroke. During
+    // continuous drags/typing only the final state incurs the geometry cost.
+    const rebuildTimer = setTimeout(() => {
     const runtime = runtimeRef.current;
     if (!runtime) return;
     const group = runtime.pathGroup;
@@ -1861,7 +1975,10 @@ export function CameraPrevisStage({
     runtime.lastTrailU = -1;
     hideTrail(runtime);
 
-    if (keyframes.length < 2) return;
+    if (keyframes.length < 2) {
+      controllerRef.current?.requestRender();
+      return;
+    }
     const gs = compact ? 1.45 : 1;
     const positions = keyframes.map((frame) => new THREE.Vector3(frame.position[0], frame.position[1], frame.position[2]));
     const curve = new THREE.CatmullRomCurve3(positions, false, "catmullrom", 0.35);
@@ -1973,7 +2090,28 @@ export function CameraPrevisStage({
       diamond.renderOrder = 4;
       group.add(diamond);
     }
+    controllerRef.current?.requestRender();
+    }, 45);
+    return () => clearTimeout(rebuildTimer);
   }, [keyframes, compact]);
+
+  /* -------------------------- 按需渲染控制（播放/暂停） -------------------------- */
+  useEffect(() => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    if (playing) {
+      controller.startLoop();
+    } else {
+      controller.stopLoop();
+      controller.requestRender();
+    }
+  }, [playing, compact, shouldMount]);
+
+  // Scrubbing, switching camera view and keyframe edits redraw exactly once
+  // while paused; the RAF loop already handles them during playback.
+  useEffect(() => {
+    controllerRef.current?.requestRender();
+  }, [elapsed, throughCamera, keyframes, duration]);
 
   /* ------------------------------- 时长同步 ------------------------------- */
   useEffect(() => {
@@ -2021,9 +2159,15 @@ export function CameraPrevisStage({
   if (compact) {
     return (
       <div
+        ref={rootRef}
         data-camera-previs="compact"
         className="relative h-[150px] w-full overflow-hidden rounded-xl border border-white/[0.08] bg-black"
       >
+        {!visible ? (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center bg-[#07090e] text-[9px] text-white/35">
+            3D 预演加载中…
+          </div>
+        ) : null}
         <div ref={mountRef} className="absolute inset-0" />
         <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_45%,transparent_45%,rgba(0,0,0,0.42)_100%)]" />
         <div className="pointer-events-none absolute left-2 top-2 flex items-center gap-1.5 rounded-full border border-white/10 bg-black/55 px-2 py-1 text-[9px] text-white/72 backdrop-blur">
@@ -2207,4 +2351,4 @@ export function CameraPrevisStage({
       </div>
     </div>
   );
-}
+});

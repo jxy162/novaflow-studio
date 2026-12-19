@@ -1,0 +1,225 @@
+import { NODE_DEFINITIONS, getNodePorts } from "@/lib/workflow";
+import { normalizeClip, type TimelineClipItem } from "@/lib/timeline";
+import type { StudioAsset, StudioNode } from "./types";
+
+export type TimelineGraphEdge = {
+  id: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+};
+
+export type IncomingVideoSource = { edgeId: string; sourceId: string; label: string };
+
+function videoInputHandles(node: StudioNode): Set<string> {
+  return new Set(
+    getNodePorts(node.data.nodeType, node.data.extraPorts)
+      .inputs.filter((port) => port.dataType === "video")
+      .map((port) => port.id)
+  );
+}
+
+function hasVideoOutput(node: StudioNode): boolean {
+  return getNodePorts(node.data.nodeType, node.data.extraPorts).outputs.some((port) => port.dataType === "video");
+}
+
+/**
+ * Resolves incoming video edges with a node index. The previous implementation
+ * scanned the entire node array per edge (O(edges × nodes)); this stays linear
+ * and is shared by the node card, inspector timeline and clip reorder action.
+ */
+export function incomingVideoSources(nodeId: string, nodes: StudioNode[], edges: TimelineGraphEdge[]): IncomingVideoSource[] {
+  const nodeById = new Map<string, StudioNode>();
+  for (const node of nodes) nodeById.set(node.id, node);
+  return incomingVideoSourcesIndexed(nodeId, nodeById, edges);
+}
+
+function incomingVideoSourcesIndexed(
+  nodeId: string,
+  nodeById: Map<string, StudioNode>,
+  edges: TimelineGraphEdge[]
+): IncomingVideoSource[] {
+  const target = nodeById.get(nodeId);
+  if (!target) return [];
+  const handles = videoInputHandles(target);
+  const result: IncomingVideoSource[] = [];
+  for (const edge of edges) {
+    if (edge.target !== nodeId || !edge.targetHandle || !handles.has(edge.targetHandle)) continue;
+    const source = nodeById.get(edge.source);
+    if (!source || !hasVideoOutput(source)) continue;
+    result.push({
+      edgeId: edge.id,
+      sourceId: source.id,
+      label: source.data.label || NODE_DEFINITIONS[source.data.nodeType].label
+    });
+  }
+  return result;
+}
+
+export function estimateVideoOutputs(nodeId: string, nodes: StudioNode[]): number {
+  const node = nodes.find((item) => item.id === nodeId);
+  return estimateVideoOutputsForNode(node);
+}
+
+function estimateVideoOutputsForNode(node: StudioNode | undefined): number {
+  if (node?.data.nodeType === "video") {
+    const count = Number(node.data.config.count);
+    return Math.max(1, Math.min(4, Math.round(Number.isFinite(count) ? count : 1)));
+  }
+  return 1;
+}
+
+function estimateVideoDurationIndexed(
+  nodeId: string,
+  nodeById: Map<string, StudioNode>,
+  assetsById: Map<string, StudioAsset>,
+  sourcesByNode: Map<string, IncomingVideoSource[]>,
+  edges: TimelineGraphEdge[],
+  stack: Set<string>
+): number {
+  if (stack.has(nodeId)) return 5;
+  const node = nodeById.get(nodeId);
+  if (!node) return 5;
+  const nextStack = new Set(stack);
+  nextStack.add(nodeId);
+  const config = node.data.config || {};
+
+  if (node.data.nodeType === "videoInput") {
+    const asset = assetsById.get(String(config.assetId || ""));
+    const duration = Number(asset?.durationSeconds);
+    return Number.isFinite(duration) && duration > 0 ? duration : 5;
+  }
+  if (node.data.nodeType === "video") {
+    const duration = Number(config.duration);
+    return Number.isFinite(duration) && duration > 0 ? duration : 5;
+  }
+  if (node.data.nodeType === "camera") {
+    let upstream = sourcesByNode.get(nodeId);
+    if (!upstream) {
+      upstream = incomingVideoSourcesIndexed(nodeId, nodeById, edges);
+      sourcesByNode.set(nodeId, upstream);
+    }
+    if (upstream.length) {
+      const duration = estimateVideoDurationIndexed(upstream[0].sourceId, nodeById, assetsById, sourcesByNode, edges, nextStack);
+      if (Number.isFinite(duration) && duration > 0) return duration;
+    }
+    const duration = Number(config.duration);
+    return Number.isFinite(duration) && duration > 0 ? duration : 5;
+  }
+  if (node.data.nodeType === "edit" || node.data.nodeType === "stitch") {
+    let upstream = sourcesByNode.get(nodeId);
+    if (!upstream) {
+      upstream = incomingVideoSourcesIndexed(nodeId, nodeById, edges);
+      sourcesByNode.set(nodeId, upstream);
+    }
+    const clips = Array.isArray(config.clips) ? config.clips : [];
+    let total = 0;
+    let clipIndex = 0;
+    for (const source of upstream) {
+      const sourceDuration = estimateVideoDurationIndexed(source.sourceId, nodeById, assetsById, sourcesByNode, edges, nextStack);
+      const variantCount = estimateVideoOutputsForNode(nodeById.get(source.sourceId));
+      for (let variant = 0; variant < variantCount; variant += 1) {
+        const rawClip = clips[clipIndex];
+        const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
+        total += normalizeClip({ key: `${source.edgeId}:${variant}`, label: source.label, sourceDuration, config: clipConfig }).duration;
+        clipIndex += 1;
+      }
+    }
+    return total > 0 ? total : 5;
+  }
+  return 5;
+}
+
+/**
+ * Builds the compact/full timeline snapshot for every edit/stitch node in one
+ * pass. Kept pure so the Studio client can cache it by a dependency signature.
+ */
+export function buildTimelineClipsByNode(
+  nodes: StudioNode[],
+  edges: TimelineGraphEdge[],
+  assets: StudioAsset[]
+): Record<string, TimelineClipItem[]> {
+  const result: Record<string, TimelineClipItem[]> = {};
+  const hasTimelineNode = nodes.some((node) => node.data.nodeType === "edit" || node.data.nodeType === "stitch");
+  if (!hasTimelineNode) return result;
+
+  const nodeById = new Map<string, StudioNode>();
+  for (const node of nodes) nodeById.set(node.id, node);
+  const assetsById = new Map<string, StudioAsset>();
+  for (const asset of assets) assetsById.set(asset.id, asset);
+  const sourcesByNode = new Map<string, IncomingVideoSource[]>();
+
+  for (const node of nodes) {
+    if (node.data.nodeType !== "edit" && node.data.nodeType !== "stitch") continue;
+    let sources = sourcesByNode.get(node.id);
+    if (!sources) {
+      sources = incomingVideoSourcesIndexed(node.id, nodeById, edges);
+      sourcesByNode.set(node.id, sources);
+    }
+    const clips = Array.isArray(node.data.config.clips) ? node.data.config.clips : [];
+    const items: TimelineClipItem[] = [];
+    let clipIndex = 0;
+    for (const source of sources) {
+      const sourceNode = nodeById.get(source.sourceId);
+      let thumbnailUrl: string | null | undefined;
+      if (sourceNode?.data.nodeType === "videoInput") {
+        const asset = assetsById.get(String(sourceNode.data.config.assetId || ""));
+        thumbnailUrl = asset?.thumbnailUrl ?? null;
+      }
+      const sourceDuration = estimateVideoDurationIndexed(
+        source.sourceId,
+        nodeById,
+        assetsById,
+        sourcesByNode,
+        edges,
+        new Set<string>()
+      );
+      const variantCount = estimateVideoOutputsForNode(sourceNode);
+      for (let variant = 0; variant < variantCount; variant += 1) {
+        const rawClip = clips[clipIndex];
+        const clipConfig = rawClip && typeof rawClip === "object" && !Array.isArray(rawClip) ? (rawClip as Record<string, unknown>) : {};
+        items.push({
+          key: variantCount > 1 ? `${source.edgeId}::${variant}` : source.edgeId,
+          label: variantCount > 1 ? `${source.label} #${variant + 1}` : source.label,
+          sourceDuration,
+          thumbnailUrl,
+          config: clipConfig
+        });
+        clipIndex += 1;
+      }
+    }
+    result[node.id] = items;
+  }
+  return result;
+}
+
+/**
+ * Stable cache key for timeline derivation. Position, selection, run status and
+ * unrelated prompt text are intentionally ignored so typing in a prompt node
+ * does not invalidate/re-render every timeline on the canvas.
+ */
+export function timelineDependencySignature(nodes: StudioNode[], assets: StudioAsset[]): string {
+  const nodeParts: unknown[] = [];
+  let hasRelevantNode = false;
+  for (const node of nodes) {
+    const type = node.data.nodeType;
+    if (type !== "video" && type !== "videoInput" && type !== "camera" && type !== "edit" && type !== "stitch") continue;
+    hasRelevantNode = true;
+    const config = node.data.config || {};
+    nodeParts.push([
+      node.id,
+      type,
+      node.data.label,
+      node.data.extraPorts?.inputs?.map((port) => [port.id, port.dataType, port.label]) ?? null,
+      node.data.extraPorts?.outputs?.map((port) => [port.id, port.dataType, port.label]) ?? null,
+      config.clips ?? null,
+      config.count ?? null,
+      config.duration ?? null,
+      config.assetId ?? null
+    ]);
+  }
+  if (!hasRelevantNode) return "";
+  const assetParts = assets.map((asset) => [asset.id, asset.durationSeconds ?? null, asset.thumbnailUrl ?? null]);
+  return JSON.stringify([nodeParts, assetParts]);
+}

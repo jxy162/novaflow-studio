@@ -27,7 +27,10 @@ const PRESET_IDS = [
 
 describe("camera previs pure helpers", () => {
   it("keeps the public exports and preset semantics compatible", () => {
-    expect(typeof CameraPrevisStage).toBe("function");
+    // The stage is exported as a React.memo component (object with $$typeof);
+    // plain function components remain accepted too.
+    const stageType = CameraPrevisStage as unknown as { $$typeof?: symbol };
+    expect(typeof CameraPrevisStage === "function" || typeof stageType.$$typeof === "symbol").toBe(true);
     const dolly = presetKeyframes("dolly-in", 5, 10);
     expect(dolly).toHaveLength(2);
     expect(dolly[0]).toMatchObject({ t: 0, position: [0, 1.6, 5.5], target: [0, 1.1, 0], fov: 45 });
