@@ -1,4 +1,4 @@
-﻿import { abortableSleep, providerFetch, readProviderJson, collectMediaUrls, getPath } from "./http";
+﻿import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, collectMediaUrls, getPath } from "./http";
 import { applyFieldMap, type FieldMap, type GenerationRequest, type GenerationResult, type ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 
@@ -46,7 +46,7 @@ export async function generateFal(
   while (Date.now() - started < timeoutMs) {
     await abortableSleep(Math.max(1, Number(config.pollIntervalSeconds || 3)) * 1000, signal);
     signal?.throwIfAborted();
-    const statusResponse = await providerFetch(statusUrl, {
+    const statusResponse = await providerFetchWithRetry(statusUrl, {
       headers: { Authorization: `Key ${apiKey}` },
       signal
     });
@@ -60,7 +60,7 @@ export async function generateFal(
       throw new Error(`fal.ai generation failed: ${JSON.stringify(statusBody).slice(0, 1200)}`);
     }
     if (status === "COMPLETED") {
-      const resultResponse = await providerFetch(responseUrl, {
+      const resultResponse = await providerFetchWithRetry(responseUrl, {
         headers: { Authorization: `Key ${apiKey}` },
         signal
       });

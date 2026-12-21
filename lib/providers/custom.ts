@@ -1,4 +1,4 @@
-import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
+import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, getPath, collectMediaUrls } from "./http";
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 import { resolveGenerationEndpoint, type ResolvedEndpoint } from "./config";
@@ -429,7 +429,7 @@ export async function generateCustom(
 
   while (Date.now() - started < timeoutMs) {
     signal?.throwIfAborted();
-    const response = await providerFetch(statusTarget, {
+    const response = await providerFetchWithRetry(statusTarget, {
       method: String(endpoint.statusMethod || "GET").toUpperCase(),
       headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status"),
       signal
@@ -452,7 +452,7 @@ export async function generateCustom(
           endpoint,
           apiKey
         );
-        const resultResponse = await providerFetch(resultTarget, {
+        const resultResponse = await providerFetchWithRetry(resultTarget, {
           headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status"),
           signal
         });

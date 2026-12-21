@@ -62,6 +62,30 @@ export async function providerFetch(url: string, init: RequestInit = {}, timeout
   return response;
 }
 
+/** Retry transient polling/result GET failures without ever repeating task creation. */
+export async function providerFetchWithRetry(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = 120_000,
+  maxRetries = 3
+) {
+  const method = String(init.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") return providerFetch(url, init, timeoutMs);
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await providerFetch(url, init, timeoutMs);
+    if (![429, 500, 502, 503, 504].includes(response.status) || attempt >= maxRetries) return response;
+    const retryAfter = response.headers.get("retry-after");
+    await response.body?.cancel().catch(() => undefined);
+    const retryAfterMs = retryAfter
+      ? Number.isFinite(Number(retryAfter))
+        ? Number(retryAfter) * 1000
+        : Math.max(0, Date.parse(retryAfter) - Date.now())
+      : 0;
+    const backoffMs = Math.min(8_000, 500 * 2 ** attempt);
+    await abortableSleep(Math.min(30_000, Math.max(backoffMs, retryAfterMs)), init.signal as AbortSignal | undefined);
+  }
+}
+
 export function abortableSleep(ms: number, signal?: AbortSignal) {
   return new Promise<void>((resolve, reject) => {
     if (signal?.aborted) {

@@ -90,12 +90,16 @@ export function buildStoryboardWorkflow(input: {
   const nodes: WorkflowNode[] = [];
   const edges: WorkflowEdge[] = [];
   const videoNodeIds: string[] = [];
+  const shotEditNodeIds: string[] = [];
   const rowHeight = 218;
   const editY = shots.length > 1 ? Math.max(120, ((shots.length - 1) * rowHeight) / 2) : 140;
 
   shots.forEach((shot, index) => {
+    const promptNodeId = `sb-prompt-${String(index + 1).padStart(2, "0")}`;
     const videoNodeId = `sb-video-${String(index + 1).padStart(2, "0")}`;
+    const shotEditNodeId = `sb-shot-edit-${String(index + 1).padStart(2, "0")}`;
     videoNodeIds.push(videoNodeId);
+    shotEditNodeIds.push(shotEditNodeId);
     const characterIds = Array.from(
       new Set([
         ...shot.characterIds,
@@ -104,9 +108,18 @@ export function buildStoryboardWorkflow(input: {
     );
     const baseConfig = cloneConfig(NODE_DEFAULT_CONFIG.video as Record<string, unknown>);
     nodes.push({
+      id: promptNodeId,
+      type: "prompt",
+      position: { x: 40, y: 120 + index * rowHeight },
+      data: {
+        label: `Shot ${shot.shotNumber || String(index + 1).padStart(2, "0")} Prompt`,
+        config: { text: shot.prompt }
+      }
+    });
+    nodes.push({
       id: videoNodeId,
       type: "video",
-      position: { x: 40, y: 120 + index * rowHeight },
+      position: { x: 390, y: 120 + index * rowHeight },
       data: {
         label: `镜头 ${shot.shotNumber || String(index + 1).padStart(2, "0")} · ${shortLabel(shot.title || shot.description || "未命名镜头")}`,
         config: {
@@ -118,6 +131,7 @@ export function buildStoryboardWorkflow(input: {
           aspectRatio: target?.aspectRatio || "16:9",
           resolution: target?.resolution || "720p",
           count: 1,
+          cameraDescription: shot.cameraMove || "",
           characterIds,
           whiteModelId: shot.whiteModelId || "",
           referenceSource: "auto",
@@ -126,6 +140,16 @@ export function buildStoryboardWorkflow(input: {
         }
       }
     });
+    edges.push({
+      id: `sb-edge-prompt-${String(index + 1).padStart(2, "0")}-video`,
+      source: promptNodeId,
+      sourceHandle: "text",
+      target: videoNodeId,
+      targetHandle: "prompt"
+    });
+    const shotEditConfig = cloneConfig(NODE_DEFAULT_CONFIG.edit as Record<string, unknown>);
+    nodes.push({ id: shotEditNodeId, type: "edit", position: { x: 740, y: 120 + index * rowHeight }, data: { label: `Shot ${shot.shotNumber || String(index + 1).padStart(2, "0")} Edit`, config: { ...shotEditConfig, clips: [{ id: `sb-shot-clip-${String(index + 1).padStart(2, "0")}`, sourceIndex: 0, trimStart: 0, speed: 1, volume: 1, muted: false }] } } });
+    edges.push({ id: `sb-edge-video-${String(index + 1).padStart(2, "0")}-shot-edit`, source: videoNodeId, sourceHandle: "video", target: shotEditNodeId, targetHandle: "video" });
   });
 
   const editConfig = cloneConfig(NODE_DEFAULT_CONFIG.edit as Record<string, unknown>);
@@ -134,7 +158,7 @@ export function buildStoryboardWorkflow(input: {
     nodes.push({
       id: "sb-edit",
       type: "edit",
-      position: { x: 390, y: editY },
+      position: { x: 1090, y: editY },
       data: {
         label: "分镜成片 · 剪辑",
         config: {
@@ -157,7 +181,7 @@ export function buildStoryboardWorkflow(input: {
     nodes.push({
       id: "sb-output",
       type: "output",
-      position: { x: 740, y: editY + 20 },
+      position: { x: 1440, y: editY + 20 },
       data: {
         label: "成片输出",
         config: { filename: "storyboard-final" }
@@ -166,7 +190,7 @@ export function buildStoryboardWorkflow(input: {
     shots.forEach((shot, index) => {
       edges.push({
         id: `sb-edge-video-${String(index + 1).padStart(2, "0")}-edit`,
-        source: videoNodeIds[index],
+        source: shotEditNodeIds[index],
         sourceHandle: "video",
         target: "sb-edit",
         targetHandle: "video"
@@ -187,7 +211,7 @@ export function buildStoryboardWorkflow(input: {
     warnings.push(`已自动选择视频模型：${target.providerName} / ${target.modelName}（可在各镜头节点中修改）。`);
   }
   if (shots.length > 40) {
-    warnings.push(`本次共 ${shots.length} 个镜头，将生成 ${shots.length * 2 + 2} 个节点与 ${shots.length + 1} 条边；接近画布上限时建议分场生成。`);
+    warnings.push(`本次共 ${shots.length} 个镜头，将生成 ${shots.length * 3 + 2} 个节点与 ${shots.length * 2 + 1} 条边；接近画布上限时建议分场生成。`);
   }
   const preparedShots = shots.map((shot, index) => ({
     ...shot,

@@ -117,10 +117,13 @@ describe("buildStoryboardWorkflow", () => {
       target
     });
     const graph = GraphSchema.parse(built.graph);
-    expect(graph.nodes.map((node) => node.type)).toEqual(["video", "video", "edit", "output"]);
-    expect(graph.edges).toHaveLength(3);
+    expect(graph.nodes.map((node) => node.type)).toEqual(["prompt", "video", "edit", "prompt", "video", "edit", "edit", "output"]);
+    expect(graph.edges).toHaveLength(7);
     expect(built.videoNodeIds).toEqual(["sb-video-01", "sb-video-02"]);
-    const first = graph.nodes[0];
+    const first = graph.nodes.find((node) => node.id === "sb-video-01")!;
+    const firstPrompt = graph.nodes.find((node) => node.id === "sb-prompt-01")!;
+    expect(firstPrompt.data.config.text).toBe(first.data.config.prompt);
+    expect(graph.edges).toContainEqual(expect.objectContaining({ source: "sb-prompt-01", target: "sb-video-01" }));
     expect(first.data.config).toMatchObject({
       providerId: "prov-video",
       model: "video-pro",
@@ -134,10 +137,10 @@ describe("buildStoryboardWorkflow", () => {
     });
     expect(String(first.data.config.prompt)).toContain("雨夜天台");
     expect(String(first.data.config.prompt)).toContain("林夏");
-    const second = graph.nodes[1];
+    const second = graph.nodes.find((node) => node.id === "sb-video-02")!;
     expect(second.data.config.prompt).toBe("自定义特写提示词");
     expect(second.data.config.duration).toBe(3.5);
-    const edit = graph.nodes[2];
+    const edit = graph.nodes.find((node) => node.id === "sb-edit")!;
     expect(edit.type).toBe("edit");
     expect(edit.data.config.transition).toBe("fade");
     expect(edit.data.config.clips).toEqual([
@@ -146,8 +149,11 @@ describe("buildStoryboardWorkflow", () => {
     ]);
     expect((edit.data.config.clips as Array<{ sourceIndex: number }>).map((clip) => clip.sourceIndex)).toEqual([0, 1]);
     expect(graph.edges.filter((edge) => edge.target === "sb-edit").map((edge) => edge.source)).toEqual([
-      "sb-video-01",
-      "sb-video-02"
+      "sb-shot-edit-01",
+      "sb-shot-edit-02"
+    ]);
+    expect(graph.nodes.find((node) => node.id === "sb-shot-edit-01")?.data.config.clips).toEqual([
+      expect.objectContaining({ sourceIndex: 0 })
     ]);
     expect(built.shots.map((shot) => shot.videoNodeId)).toEqual(["sb-video-01", "sb-video-02"]);
     expect(built.shots[0].prompt).toContain("雨夜天台");
@@ -162,8 +168,8 @@ describe("buildStoryboardWorkflow", () => {
       target: null
     });
     const graph = GraphSchema.parse(built.graph);
-    expect(graph.nodes[0].data.config.providerId).toBe("");
-    expect(graph.nodes[0].data.config.model).toBe("");
+    expect(graph.nodes.find((node) => node.id === "sb-video-01")?.data.config.providerId).toBe("");
+    expect(graph.nodes.find((node) => node.id === "sb-video-01")?.data.config.model).toBe("");
     expect(built.warnings.join(" ")).toContain("尚未配置可用的视频模型");
   });
 

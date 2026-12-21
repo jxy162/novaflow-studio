@@ -1,4 +1,4 @@
-﻿import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
+﻿import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, getPath, collectMediaUrls } from "./http";
 import { applyFieldMap, type FieldMap, type GenerationRequest, type GenerationResult, type ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 
@@ -54,7 +54,7 @@ export async function generateReplicate(
     await abortableSleep(Math.max(1, Number(config.pollIntervalSeconds || 3)) * 1000, signal);
     signal?.throwIfAborted();
     if (!pollUrl) throw new Error("Replicate did not return a polling URL");
-    const response = await providerFetch(pollUrl, {
+    const response = await providerFetchWithRetry(pollUrl, {
       headers: { Authorization: `Bearer ${apiKey}` },
       signal
     });

@@ -1,4 +1,4 @@
-﻿import { abortableSleep, providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
+﻿import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, getPath, collectMediaUrls } from "./http";
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 
@@ -66,7 +66,7 @@ export async function generateRunway(
     if (Date.now() - started >= timeoutMs) throw new Error("Runway generation timed out");
     await abortableSleep(Math.max(1, Number(config.pollIntervalSeconds || 4)) * 1000, signal);
     signal?.throwIfAborted();
-    const statusResponse = await providerFetch(`${baseUrl}/v1/tasks/${id}`, { headers, signal });
+    const statusResponse = await providerFetchWithRetry(`${baseUrl}/v1/tasks/${id}`, { headers, signal });
     task = (await readProviderJson(statusResponse)) as Record<string, unknown>;
     const status = String(task.status || "").toUpperCase();
     if (status !== lastStatus) {

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inferModelMediaKind, inferProviderModelMode } from "@/lib/providers/capabilities";
 import { prepareProviderConfig, resolveGenerationEndpoint } from "@/lib/providers/config";
 import { buildProviderBody, generateCustom, resultPathsFor } from "@/lib/providers/custom";
+import { providerFetchWithRetry } from "@/lib/providers/http";
 import type { GenerationRequest, ProviderRow } from "@/lib/providers/types";
 
 describe("model capability inference", () => {
@@ -78,6 +79,7 @@ describe("provider request bodies", () => {
 describe("generic async provider adapter", () => {
   let server: ReturnType<typeof createServer>;
   let baseUrl = "";
+  let retryAttempts = 0;
 
   beforeAll(async () => {
     process.env.DATABASE_URL = "postgresql://test:test@127.0.0.1:5432/test";
@@ -85,6 +87,24 @@ describe("generic async provider adapter", () => {
     process.env.APP_ENCRYPTION_KEY = Buffer.alloc(32, 7).toString("base64");
     process.env.ALLOW_PRIVATE_EGRESS = "true";
     server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      if (req.method === "GET" && req.url === "/retry-status") {
+        retryAttempts += 1;
+        if (retryAttempts === 1) {
+          res.statusCode = 429;
+          res.setHeader("Retry-After", "0");
+          res.end(JSON.stringify({ error: "slow down" }));
+          return;
+        }
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ status: "running" }));
+        return;
+      }
+      if (req.method === "GET" && req.url === "/forbidden-status") {
+        retryAttempts += 1;
+        res.statusCode = 403;
+        res.end(JSON.stringify({ error: "forbidden" }));
+        return;
+      }
       if (req.method === "POST" && req.url === "/create") {
         res.setHeader("Content-Type", "application/json");
         res.end(JSON.stringify({ id: "task-1" }));
@@ -131,6 +151,18 @@ describe("generic async provider adapter", () => {
 
   afterAll(async () => {
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+  });
+
+  it("retries transient polling responses and leaves 403 responses untouched", async () => {
+    retryAttempts = 0;
+    const response = await providerFetchWithRetry(`${baseUrl}/retry-status`);
+    expect(response.status).toBe(200);
+    expect(retryAttempts).toBe(2);
+
+    retryAttempts = 0;
+    const forbidden = await providerFetchWithRetry(`${baseUrl}/forbidden-status`);
+    expect(forbidden.status).toBe(403);
+    expect(retryAttempts).toBe(1);
   });
 
   it("sends async headers only on task creation, not status polling", async () => {
