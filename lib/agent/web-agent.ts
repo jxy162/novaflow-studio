@@ -1668,17 +1668,13 @@ export async function updateAgentSolutionStatus(
   // ensureAgentStoryboard() also writes solution.storyboard_id, making retries
   // idempotent and deduping sibling solutions from the same AI turn.
   if (status === "applied" && row.storyboard && !row.storyboard_id) {
-    try {
-      await ensureAgentStoryboard({
-        actor,
-        solutionId,
-        workflowId: row.workflow_id,
-        storyboard: row.storyboard as { title: string; description?: string; shots: StoryboardShot[] },
-        sourceStoryboardId: row.source_storyboard_id || null
-      });
-    } catch (error) {
-      console.warn("[agent-solutions] storyboard sync failed:", errorMessage(error));
-    }
+    await ensureAgentStoryboard({
+      actor,
+      solutionId,
+      workflowId: row.workflow_id,
+      storyboard: row.storyboard as AgentSolutionStoryboard,
+      sourceStoryboardId: row.source_storyboard_id || null
+    });
   }
 
   const updated = await query<AgentSolutionRow>(

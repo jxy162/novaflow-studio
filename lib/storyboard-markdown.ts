@@ -369,7 +369,8 @@ function parseShotsFromMarkdown(
   }
 
   let index = frontmatterEnd;
-  while (index < lines.length && shots.length < MAX_STORYBOARD_SHOTS) {
+  // Read one extra shot so a document with exactly the allowed count is not flagged.
+  while (index < lines.length && shots.length <= MAX_STORYBOARD_SHOTS) {
     const rawLine = lines[index];
     const trimmed = rawLine.trim();
 
@@ -389,7 +390,7 @@ function parseShotsFromMarkdown(
       foundExplicitStructure = true;
       format = "table";
       for (const row of rows) {
-        if (shots.length >= MAX_STORYBOARD_SHOTS) break;
+        if (shots.length > MAX_STORYBOARD_SHOTS) break;
         const shot = rowToShot(row, mapped, shots.length, currentScene, idFactory);
         if (shot) shots.push(shot);
       }
@@ -518,7 +519,7 @@ function parseShotsFromMarkdown(
   if (!shots.length) {
     const blocks = normalized.split(/\n\s*\n+/);
     for (const block of blocks) {
-      if (shots.length >= MAX_STORYBOARD_SHOTS) break;
+      if (shots.length > MAX_STORYBOARD_SHOTS) break;
       const candidate: MutableShot = { id: idFactory() };
       let fields = 0;
       for (const line of block.split("\n")) {
@@ -541,7 +542,7 @@ function parseShotsFromMarkdown(
 
   if (!description && preamble.length) description = preamble.join(" ").slice(0, 600);
   if (!shots.length) warnings.push("未识别到分镜结构：请使用带表头的 Markdown 表格，或「镜头 01：标题」+「景别：… / 画面：…」的标题/字段格式。");
-  else if (shots.length >= MAX_STORYBOARD_SHOTS) warnings.push(`单次最多导入 ${MAX_STORYBOARD_SHOTS} 个镜头，其余内容已忽略。`);
+  else if (shots.length > MAX_STORYBOARD_SHOTS) warnings.push(`单次最多导入 ${MAX_STORYBOARD_SHOTS} 个镜头，其余内容已忽略。`);
 
   const normalizedShots = normalizeStoryboardShots(shots, idFactory);
   return {
@@ -599,7 +600,7 @@ function parseNumberedHeadings(markdown: string, options: { idFactory?: () => st
     }
   }
   flush();
-  return shots.slice(0, MAX_STORYBOARD_SHOTS);
+  return shots.slice(0, MAX_STORYBOARD_SHOTS + 1);
 }
 
 export function parseStoryboardMarkdown(

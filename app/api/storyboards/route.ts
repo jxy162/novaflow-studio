@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { apiUser, assertMutationOrigin, jsonError } from "@/lib/http";
-import { createStoryboard, listStoryboards } from "@/lib/storyboard-service";
+import { createStoryboard, listStoryboards, listStoryboardSummaries } from "@/lib/storyboard-service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +11,8 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const workflowId = url.searchParams.get("workflowId");
     const limit = Number(url.searchParams.get("limit") || 100);
-    const storyboards = await listStoryboards(user, {
+    const list = url.searchParams.get("view") === "summary" ? listStoryboardSummaries : listStoryboards;
+    const storyboards = await list(user, {
       workflowId,
       limit: Number.isFinite(limit) ? limit : 100
     });

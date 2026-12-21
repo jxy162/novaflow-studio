@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { assertWorkflowAccess } from "./api-auth";
 import type { SessionUser } from "./auth";
-import { query } from "./db";
+import { query, withTransaction } from "./db";
 import { HttpError } from "./http";
 import {
   StoryboardExportSchema,
@@ -16,6 +16,7 @@ import {
   type StoryboardDto,
   type StoryboardInput,
   type StoryboardShot,
+  type StoryboardSummary,
   type StoryboardWorkflowExport
 } from "./storyboard";
 import {
@@ -107,9 +108,43 @@ async function validateWorkflowId(actor: SessionUser, workflowId: string | null 
   return value;
 }
 
+type StoryboardListOptions = { workflowId?: string | null; limit?: number };
+
+/** Keep full shot text and original Markdown out of the list page and assistant picker. */
+export async function listStoryboardSummaries(
+  actor: SessionUser,
+  options: StoryboardListOptions = {}
+): Promise<StoryboardSummary[]> {
+  const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 100)));
+  const workflowId = (options.workflowId || "").trim();
+  if (workflowId && !UUID_RE.test(workflowId)) return [];
+  const result = await query<StoryboardSummary>(
+    `SELECT s.id, s.title, s.description, s.version, s.source_format AS "sourceFormat",
+            s.created_at AS "createdAt", s.updated_at AS "updatedAt",
+            s.workflow_id AS "workflowId", w.name AS "workflowName",
+            stats.*
+       FROM (
+         SELECT id, title, description, version, source_format, created_at, updated_at, workflow_id, shots
+           FROM storyboards
+          WHERE owner_id = $1 AND ($2::uuid IS NULL OR workflow_id = $2)
+          ORDER BY updated_at DESC, created_at DESC LIMIT $3
+       ) s
+       LEFT JOIN workflows w ON w.id = s.workflow_id
+       CROSS JOIN LATERAL (
+         SELECT count(*)::int AS "shotCount",
+                count(*) FILTER (WHERE btrim(shot->>'prompt') <> '')::int AS "promptCount",
+                round(coalesce(sum(coalesce((shot->>'durationSeconds')::numeric, 5)), 0), 3)::float8 AS "totalDurationSeconds"
+           FROM jsonb_array_elements(s.shots) AS shot
+       ) stats
+      ORDER BY s.updated_at DESC, s.created_at DESC`,
+    [actor.id, workflowId || null, limit]
+  );
+  return result.rows.map((row) => ({ ...row, createdAt: toIso(row.createdAt), updatedAt: toIso(row.updatedAt) }));
+}
+
 export async function listStoryboards(
   actor: SessionUser,
-  options: { workflowId?: string | null; limit?: number } = {}
+  options: StoryboardListOptions = {}
 ): Promise<StoryboardDto[]> {
   const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 100)));
   const workflowId = (options.workflowId || "").trim();
@@ -214,7 +249,7 @@ export async function updateStoryboard(actor: SessionUser, id: string, raw: unkn
     `UPDATE storyboards
         SET title=$2, description=$3, shots=$4::jsonb, source_format=$5, source_markdown=$6,
             workflow_id=$7, version=version+1, updated_at=now()
-      WHERE id=$1 AND owner_id=$8
+      WHERE id=$1 AND owner_id=$8 AND version=$9
       RETURNING *`,
     [
       id,
@@ -224,10 +259,11 @@ export async function updateStoryboard(actor: SessionUser, id: string, raw: unkn
       merged.sourceFormat,
       merged.sourceMarkdown.slice(0, 500_000),
       workflowId,
-      actor.id
+      actor.id,
+      existing.version
     ]
   );
-  if (!updated.rows[0]) throw new HttpError(404, "分镜表不存在或无权访问");
+  if (!updated.rows[0]) throw new HttpError(409, "分镜表已被修改或删除，请刷新后再试");
   return requireStoryboard(actor, id);
 }
 
@@ -587,88 +623,66 @@ export function buildStoryboardShotPromptForDto(
 }
 
 export type AgentStoryboardDraft = {
+  sourceVersion?: number;
   title: string;
   description?: string;
   shots: StoryboardShot[];
 };
 
-/**
- * Create/update the linked storyboard when an AI solution is applied.
- * Idempotent: if the solution already points at a storyboard, return it.
- */
+/** Materialize a turn only once, including concurrent retries and sibling solutions. */
 export async function ensureAgentStoryboard(input: {
   actor: SessionUser;
   solutionId: string;
   workflowId: string;
   storyboard: AgentStoryboardDraft;
   sourceStoryboardId?: string | null;
-  sourceMarkdown?: string | null;
-}): Promise<StoryboardDto | null> {
+}): Promise<string> {
   const { actor, solutionId, workflowId } = input;
-  const existingSolution = await query<{ storyboard_id: string | null }>(
-    "SELECT storyboard_id FROM agent_solutions WHERE id = $1",
-    [solutionId]
-  );
-  if (existingSolution.rows[0]?.storyboard_id) {
-    return getStoryboard(actor, existingSolution.rows[0].storyboard_id).catch(() => null);
+  const parsed = StoryboardInputSchema.pick({ title: true, description: true, shots: true })
+    .extend({ sourceVersion: z.number().int().positive().optional() })
+    .safeParse(input.storyboard);
+  if (!parsed.success || !parsed.data.shots.length) {
+    throw new HttpError(422, "分镜提案数据不完整，请重新生成方案");
   }
-  // Multiple workflow alternatives from one AI turn share one storyboard
-  // proposal. If a sibling solution already materialized it, reuse it rather
-  // than creating duplicate tables.
-  const sibling = await query<{ storyboard_id: string }>(
-    `SELECT s.storyboard_id
-       FROM agent_solutions s
-      WHERE s.storyboard_id IS NOT NULL
-        AND s.message_id = (SELECT message_id FROM agent_solutions WHERE id = $1)
-        AND s.id <> $1
-      ORDER BY s.created_at ASC
-      LIMIT 1`,
-    [solutionId]
-  );
-  if (sibling.rows[0]?.storyboard_id) {
-    const existing = await getStoryboard(actor, sibling.rows[0].storyboard_id);
-    if (existing) {
-      await query("UPDATE agent_solutions SET storyboard_id = $2 WHERE id = $1", [solutionId, existing.id]);
-      return existing;
+  const { title, description, shots, sourceVersion } = parsed.data;
+  const resolvedShots = JSON.stringify(await resolveForActor(actor, shots));
+
+  return withTransaction(async (client) => {
+    // Lock in a consistent order before checking for an existing linked storyboard.
+    const turn = await client.query<{ id: string; storyboard_id: string | null }>(
+      `SELECT id, storyboard_id FROM agent_solutions
+        WHERE id = $1 OR message_id = (SELECT message_id FROM agent_solutions WHERE id = $1)
+        ORDER BY id FOR UPDATE`,
+      [solutionId]
+    );
+    const current = turn.rows.find((row) => row.id === solutionId);
+    if (!current) throw new HttpError(404, "分镜方案不存在");
+    if (current.storyboard_id) return current.storyboard_id;
+    let storyboardId = turn.rows.find((row) => row.storyboard_id)?.storyboard_id;
+    if (!storyboardId && input.sourceStoryboardId && sourceVersion) {
+      const updated = await client.query<{ id: string }>(
+        `UPDATE storyboards
+            SET title=$2, description=$3, shots=$4::jsonb, source_format='ai',
+                workflow_id=$5, version=version+1, updated_at=now()
+          WHERE id=$1 AND owner_id=$6 AND version=$7 RETURNING id`,
+        [input.sourceStoryboardId, title, description, resolvedShots, workflowId, actor.id, sourceVersion]
+      );
+      storyboardId = updated.rows[0]?.id;
     }
-  }
-  let draft: AgentStoryboardDraft;
-  try {
-    draft = {
-      title: z.string().trim().min(1).max(120).parse(input.storyboard.title),
-      description: z.string().trim().max(2000).default("").parse(input.storyboard.description || ""),
-      shots: normalizeStoryboardShots(z.array(StoryboardShotSchema).max(80).parse(input.storyboard.shots || []))
-    };
-  } catch {
-    return null;
-  }
-  if (!draft.title || !draft.shots.length) return null;
-  const resolvedShots = await resolveForActor(actor, draft.shots);
-  const source = input.sourceStoryboardId && UUID_RE.test(input.sourceStoryboardId)
-    ? await getStoryboard(actor, input.sourceStoryboardId)
-    : null;
-  let storyboardId: string;
-  if (source) {
-    const updated = await query<{ id: string }>(
-      `UPDATE storyboards
-          SET title=$2, description=$3, shots=$4::jsonb, source_format='ai',
-              source_markdown = CASE WHEN $5 <> '' THEN $5 ELSE source_markdown END,
-              workflow_id=$6, version=version+1, updated_at=now()
-        WHERE id=$1 AND owner_id=$7 RETURNING id`,
-      [source.id, draft.title, draft.description, JSON.stringify(resolvedShots), input.sourceMarkdown || "", workflowId, actor.id]
-    );
-    if (!updated.rows[0]) throw new HttpError(404, "原分镜表不存在或无权访问");
-    storyboardId = updated.rows[0].id;
-  } else {
-    const inserted = await query<{ id: string }>(
-      `INSERT INTO storyboards (title, description, shots, source_format, source_markdown, workflow_id, owner_id, created_by)
-       VALUES ($1,$2,$3::jsonb,'ai',$4,$5,$6,$6) RETURNING id`,
-      [draft.title, draft.description, JSON.stringify(resolvedShots), input.sourceMarkdown || "", workflowId, actor.id]
-    );
-    storyboardId = inserted.rows[0].id;
-  }
-  await query("UPDATE agent_solutions SET storyboard_id = $2 WHERE id = $1", [solutionId, storyboardId]);
-  return getStoryboard(actor, storyboardId);
+    if (!storyboardId) {
+      // Older proposals have no source version. Never overwrite a more recent edit.
+      const asCopy = input.sourceStoryboardId || sourceVersion;
+      const newTitle = asCopy ? `${title.slice(0, 114)}（方案副本）` : title;
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO storyboards (title, description, shots, source_format, workflow_id, owner_id, created_by)
+         VALUES ($1,$2,$3::jsonb,'ai',$4,$5,$5) RETURNING id`,
+        [newTitle, description, resolvedShots, workflowId, actor.id]
+      );
+      storyboardId = inserted.rows[0].id;
+    }
+    await client.query("UPDATE agent_solutions SET storyboard_id = $2 WHERE id = $1", [solutionId, storyboardId]);
+    return storyboardId;
+  });
 }
 
 export { storyboardTotalDuration };

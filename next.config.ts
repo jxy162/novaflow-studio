@@ -6,6 +6,13 @@ const rootExclude = (directory: string) => `${join(process.cwd(), directory).rep
 const nextConfig: NextConfig = {
   output: "standalone",
   poweredByHeader: false,
+  // Tracing finds sharp's native module on Windows, but misses its sibling libvips DLLs.
+  outputFileTracingIncludes: process.platform === "win32" ? {
+    "/*": [
+      "node_modules/.pnpm/@img+sharp-win32-*/node_modules/@img/sharp-win32-*/lib/*.dll",
+      "node_modules/@img/sharp-win32-*/lib/*.dll"
+    ]
+  } : {},
   outputFileTracingExcludes: {
     "*": [
       rootExclude("desktop"),

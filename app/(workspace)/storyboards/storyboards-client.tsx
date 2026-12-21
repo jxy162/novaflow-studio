@@ -25,7 +25,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input, Select, Textarea } from "@/components/ui/primitives";
 import { cn, formatDate, formatDuration } from "@/lib/utils";
-import type { StoryboardDto } from "@/lib/storyboard";
+import type { StoryboardDto, StoryboardSummary } from "@/lib/storyboard";
 import { storyboardTotalDuration } from "@/lib/storyboard";
 
 const SAMPLE_MARKDOWN = [
@@ -58,7 +58,7 @@ export function StoryboardsClient({
   initialStoryboards,
   workflows
 }: {
-  initialStoryboards: StoryboardDto[];
+  initialStoryboards: StoryboardSummary[];
   workflows: Array<{ id: string; name: string }>;
 }) {
   const router = useRouter();
@@ -90,7 +90,7 @@ export function StoryboardsClient({
     );
   }, [search, storyboards]);
 
-  const totalShots = storyboards.reduce((sum, storyboard) => sum + storyboard.shots.length, 0);
+  const totalShots = storyboards.reduce((sum, storyboard) => sum + storyboard.shotCount, 0);
 
   function resetImport() {
     setImportContent("");
@@ -218,7 +218,7 @@ export function StoryboardsClient({
     }
   }
 
-  async function deleteStoryboard(storyboard: StoryboardDto) {
+  async function deleteStoryboard(storyboard: StoryboardSummary) {
     if (!window.confirm(`删除分镜表「${storyboard.title}」？此操作不可撤销。`)) return;
     setDeletingId(storyboard.id);
     try {
@@ -234,7 +234,7 @@ export function StoryboardsClient({
     }
   }
 
-  async function exportStoryboard(storyboard: StoryboardDto, format: "md" | "json") {
+  async function exportStoryboard(storyboard: StoryboardSummary, format: "md" | "json") {
     setExporting(`${storyboard.id}:${format}`);
     try {
       const response = await fetch(`/api/storyboards/${storyboard.id}/export?format=${format}`);
@@ -326,7 +326,7 @@ export function StoryboardsClient({
       {filtered.length ? (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {filtered.map((storyboard) => {
-            const duration = storyboard.totalDurationSeconds ?? storyboardTotalDuration(storyboard.shots);
+            const duration = storyboard.totalDurationSeconds;
             const source = storyboard.sourceFormat || "manual";
             return (
               <div key={storyboard.id} className="panel group relative flex flex-col overflow-hidden rounded-2xl transition hover:border-white/[0.15]">
@@ -343,7 +343,7 @@ export function StoryboardsClient({
                   </p>
                   <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[var(--muted)]">
                     <span className="inline-flex items-center gap-1.5">
-                      <Film className="size-3.5 text-[var(--accent)]" /> {storyboard.shots.length} 个镜头
+                      <Film className="size-3.5 text-[var(--accent)]" /> {storyboard.shotCount} 个镜头
                     </span>
                     <span className="inline-flex items-center gap-1.5">
                       <Clock3 className="size-3.5 text-[var(--muted)]" /> 预计 {formatDuration(duration)}

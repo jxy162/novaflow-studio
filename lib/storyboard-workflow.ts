@@ -66,7 +66,7 @@ export type BuildStoryboardWorkflowResult = {
 
 /**
  * Convert a storyboard into a runnable-looking DAG without an LLM:
- * one video node per shot → an explicit-clip edit timeline → final output.
+ * per-shot prompt → video → edit, followed by a shared edit timeline and output.
  * Shot order is preserved in both edges and explicit `sourceIndex` clips.
  */
 export function buildStoryboardWorkflow(input: {
@@ -92,7 +92,7 @@ export function buildStoryboardWorkflow(input: {
   const videoNodeIds: string[] = [];
   const shotEditNodeIds: string[] = [];
   const rowHeight = 218;
-  const editY = shots.length > 1 ? Math.max(120, ((shots.length - 1) * rowHeight) / 2) : 140;
+  const editY = 120 + ((shots.length - 1) * rowHeight) / 2;
 
   shots.forEach((shot, index) => {
     const promptNodeId = `sb-prompt-${String(index + 1).padStart(2, "0")}`;
@@ -207,11 +207,8 @@ export function buildStoryboardWorkflow(input: {
 
   if (!shots.length) warnings.push("分镜表没有镜头，无法生成视频节点。");
   if (!target) warnings.push("尚未配置可用的视频模型：已创建占位视频节点，请到模型配置中添加视频模型后在节点里选择。");
-  if (target) {
-    warnings.push(`已自动选择视频模型：${target.providerName} / ${target.modelName}（可在各镜头节点中修改）。`);
-  }
   if (shots.length > 40) {
-    warnings.push(`本次共 ${shots.length} 个镜头，将生成 ${shots.length * 3 + 2} 个节点与 ${shots.length * 2 + 1} 条边；接近画布上限时建议分场生成。`);
+    warnings.push(`本次共 ${shots.length} 个镜头，将生成 ${nodes.length} 个节点与 ${edges.length} 条边。可按场次拆分，方便调整。`);
   }
   const preparedShots = shots.map((shot, index) => ({
     ...shot,

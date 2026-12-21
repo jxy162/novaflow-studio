@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOllama } from "@langchain/ollama";
@@ -50,6 +50,8 @@ describe("agentModelConfig", () => {
 });
 
 describe("createAgentChatModel", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("builds an OpenAI-compatible ChatOpenAI with custom base URL and temperature", () => {
     const model = createAgentChatModel(
       runtime("openai-compatible", {
@@ -65,6 +67,7 @@ describe("createAgentChatModel", () => {
   });
 
   it("builds ChatAnthropic and honors a custom API endpoint", () => {
+    vi.stubEnv("ANTHROPIC_BASE_URL", "https://environment.example.com");
     const model = createAgentChatModel(
       runtime("anthropic", {
         baseUrl: "https://anthropic-proxy.example.com",
@@ -106,6 +109,9 @@ describe("createAgentChatModel", () => {
   });
 
   it("omits custom endpoints when no base URL is configured", () => {
+    // ChatAnthropic also reads both environment variables when the profile omits its endpoint.
+    vi.stubEnv("ANTHROPIC_API_URL", undefined);
+    vi.stubEnv("ANTHROPIC_BASE_URL", undefined);
     const anthropic = createAgentChatModel(runtime("anthropic", { baseUrl: "" }));
     const google = createAgentChatModel(runtime("google", { baseUrl: "" }));
     expect(anthropic).toBeInstanceOf(ChatAnthropic);

@@ -76,14 +76,17 @@ export async function providerFetchWithRetry(
     if (![429, 500, 502, 503, 504].includes(response.status) || attempt >= maxRetries) return response;
     const retryAfter = response.headers.get("retry-after");
     await response.body?.cancel().catch(() => undefined);
-    const retryAfterMs = retryAfter
-      ? Number.isFinite(Number(retryAfter))
-        ? Number(retryAfter) * 1000
-        : Math.max(0, Date.parse(retryAfter) - Date.now())
-      : 0;
+    const retryAfterMs = parseRetryAfterMs(retryAfter);
     const backoffMs = Math.min(8_000, 500 * 2 ** attempt);
-    await abortableSleep(Math.min(30_000, Math.max(backoffMs, retryAfterMs)), init.signal as AbortSignal | undefined);
+    await abortableSleep(Math.min(30_000, Math.max(backoffMs, retryAfterMs)), init.signal ?? undefined);
   }
+}
+
+export function parseRetryAfterMs(header: string | null, now = Date.now()) {
+  if (!header?.trim()) return 0;
+  const seconds = Number(header);
+  const delay = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - now;
+  return Number.isFinite(delay) ? Math.max(0, delay) : 0;
 }
 
 export function abortableSleep(ms: number, signal?: AbortSignal) {
@@ -92,15 +95,15 @@ export function abortableSleep(ms: number, signal?: AbortSignal) {
       reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
       return;
     }
-    const timer = setTimeout(resolve, ms);
-    signal?.addEventListener(
-      "abort",
-      () => {
-        clearTimeout(timer);
-        reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-      },
-      { once: true }
-    );
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 

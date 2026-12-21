@@ -1,10 +1,32 @@
+import { getEventListeners } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { inferModelMediaKind, inferProviderModelMode } from "@/lib/providers/capabilities";
 import { prepareProviderConfig, resolveGenerationEndpoint } from "@/lib/providers/config";
 import { buildProviderBody, generateCustom, resultPathsFor } from "@/lib/providers/custom";
-import { providerFetchWithRetry } from "@/lib/providers/http";
+import { abortableSleep, parseRetryAfterMs, providerFetchWithRetry } from "@/lib/providers/http";
 import type { GenerationRequest, ProviderRow } from "@/lib/providers/types";
+
+describe("provider polling delays", () => {
+  it("honours seconds and HTTP dates without corrupting backoff on malformed headers", () => {
+    const now = Date.parse("Mon, 21 Dec 2026 00:00:00 GMT");
+    expect(parseRetryAfterMs("2", now)).toBe(2000);
+    expect(parseRetryAfterMs("Mon, 21 Dec 2026 00:00:05 GMT", now)).toBe(5000);
+    expect(parseRetryAfterMs("invalid", now)).toBe(0);
+    expect(parseRetryAfterMs(null, now)).toBe(0);
+    expect(parseRetryAfterMs("-1", now)).toBe(0);
+  });
+
+  it("releases abort listeners on both completed and cancelled waits", async () => {
+    const controller = new AbortController();
+    await abortableSleep(1, controller.signal);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    const waiting = abortableSleep(5000, controller.signal);
+    controller.abort(new Error("stopped"));
+    await expect(waiting).rejects.toThrow("stopped");
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+  });
+});
 
 describe("model capability inference", () => {
   it("classifies token-plan media and text models", () => {

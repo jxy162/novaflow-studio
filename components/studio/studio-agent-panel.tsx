@@ -8,7 +8,6 @@ import {
   CheckCircle2,
   Film,
   Image as ImageIcon,
-  Link2,
   LoaderCircle,
   Plus,
   Send,
@@ -23,7 +22,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { WorkflowGraph } from "@/lib/types";
-import type { StoryboardShot } from "@/lib/storyboard";
+import type { StoryboardPromptMode, StoryboardShot, StoryboardSummary } from "@/lib/storyboard";
+import { StoryboardProposal, type StoryboardProposalMetadata } from "./storyboard-proposal";
 import type { StudioAsset } from "./types";
 
 export type AgentSolutionItem = {
@@ -44,6 +44,7 @@ type AgentMessageItem = {
   id: string;
   role: "user" | "assistant" | string;
   content: string;
+  metadata?: StoryboardProposalMetadata;
   createdAt?: string;
   solutions?: AgentSolutionItem[];
 };
@@ -116,7 +117,8 @@ export function StudioAgentPanel({
   const [conversations, setConversations] = useState<AgentConversationSummary[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<AgentMessageItem[]>([]);
-  const [requirement, setRequirement] = useState("");
+  const [workflowRequirement, setWorkflowRequirement] = useState("");
+  const [storyboardRequirement, setStoryboardRequirement] = useState("");
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [assetPickerOpen, setAssetPickerOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -125,16 +127,28 @@ export function StudioAgentPanel({
   const [error, setError] = useState<string | null>(null);
   const [availability, setAvailability] = useState<Availability>({ loaded: false, available: true });
   const [mode, setMode] = useState<"workflow" | "storyboard">(initialMode);
+  const requirement = mode === "storyboard" ? storyboardRequirement : workflowRequirement;
+  const setRequirement = mode === "storyboard" ? setStoryboardRequirement : setWorkflowRequirement;
   const [storyboardSource, setStoryboardSource] = useState<"existing" | "paste">(initialStoryboardId ? "existing" : "paste");
-  const [storyboards, setStoryboards] = useState<Array<{ id: string; title: string; shots: StoryboardShot[]; version: number; workflowId?: string | null }>>([]);
+  const [storyboards, setStoryboards] = useState<StoryboardSummary[]>([]);
+  const [storyboardListError, setStoryboardListError] = useState<string | null>(null);
+  const [listRefresh, setListRefresh] = useState(0);
+  const [promptMode, setPromptMode] = useState<StoryboardPromptMode>("missing");
+  const [sourceCollapsed, setSourceCollapsed] = useState(false);
   const [storyboardsLoading, setStoryboardsLoading] = useState(false);
   const [selectedStoryboardId, setSelectedStoryboardId] = useState(initialStoryboardId || "");
   const [storyboardMarkdown, setStoryboardMarkdown] = useState("");
-  const storyboardsLoadedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const loadedOnceRef = useRef(false);
+  const busy = loading || loadingHistory || Boolean(applyingId);
+  const selectedBoard = storyboards.find((item) => item.id === selectedStoryboardId);
+  const hasModel = !availability.loaded || availability.available;
+  const effectiveMode = hasModel ? promptMode : "local";
+  const needsPrompts = storyboardSource === "paste" || !selectedBoard || selectedBoard.promptCount < selectedBoard.shotCount;
+  const usesModel = effectiveMode === "rewrite" || (effectiveMode === "missing" && needsPrompts);
 
   async function loadConversation(id: string) {
+    setError(null);
     setLoadingHistory(true);
     try {
       const response = await fetch(`/api/workflows/${workflowId}/agent?conversationId=${encodeURIComponent(id)}`, {
@@ -143,6 +157,7 @@ export function StudioAgentPanel({
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || "读取历史对话失败");
       setMessages(Array.isArray(data.messages) ? data.messages : []);
+      setSourceCollapsed(true);
       setConversationId(id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "读取历史对话失败");
@@ -152,6 +167,7 @@ export function StudioAgentPanel({
   }
 
   async function loadConversations() {
+    setLoadingHistory(true);
     try {
       const response = await fetch(`/api/workflows/${workflowId}/agent`, { cache: "no-store" });
       const data = await response.json().catch(() => ({}));
@@ -166,6 +182,8 @@ export function StudioAgentPanel({
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "读取对话历史失败");
+    } finally {
+      setLoadingHistory(false);
     }
   }
 
@@ -197,25 +215,24 @@ export function StudioAgentPanel({
   }, [open]);
 
   useEffect(() => {
-    if (!open || mode !== "storyboard" || storyboardsLoadedRef.current) return;
-    storyboardsLoadedRef.current = true;
+    if (!open || mode !== "storyboard" || storyboardSource !== "existing") return;
+    const controller = new AbortController();
     setStoryboardsLoading(true);
-    void fetch("/api/storyboards?limit=100", { cache: "no-store" })
+    setStoryboardListError(null);
+    void fetch("/api/storyboards?view=summary&limit=200", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
-        const data = await response.json().catch(() => ({}));
+        const data = await response.json();
         if (!response.ok) throw new Error(data.error || "读取分镜表失败");
-        const list = Array.isArray(data.storyboards) ? data.storyboards : [];
-        setStoryboards(list);
-        if (initialStoryboardId) {
-          setSelectedStoryboardId(initialStoryboardId);
-          setStoryboardSource("existing");
-        }
+        if (!controller.signal.aborted) setStoryboards(data.storyboards);
       })
-      .catch((cause) => {
-        setError(cause instanceof Error ? cause.message : "读取分镜表失败");
+      .catch(() => {
+        if (!controller.signal.aborted) setStoryboardListError("读取分镜表失败");
       })
-      .finally(() => setStoryboardsLoading(false));
-  }, [initialStoryboardId, mode, open]);
+      .finally(() => {
+        if (!controller.signal.aborted) setStoryboardsLoading(false);
+      });
+    return () => controller.abort();
+  }, [mode, open, storyboardSource, listRefresh]);
 
   async function submit(event?: React.FormEvent) {
     event?.preventDefault();
@@ -223,17 +240,19 @@ export function StudioAgentPanel({
     const isStoryboard = mode === "storyboard";
     const chosenStoryboardId = storyboardSource === "existing" ? selectedStoryboardId.trim() : "";
     const markdown = storyboardSource === "paste" ? storyboardMarkdown.trim() : "";
-    if (loading || !canEdit) return;
+    if (busy || !canEdit) return;
+    if (isStoryboard && chosenStoryboardId && (storyboardsLoading || storyboardListError || !selectedBoard?.shotCount)) return;
     if (!isStoryboard && (!text || (availability.loaded && !availability.available))) return;
     if (isStoryboard && !chosenStoryboardId && !markdown) {
       setError("请选择一份已有分镜表，或粘贴分镜 Markdown 内容");
       return;
     }
     setLoading(true);
+    if (isStoryboard) setSourceCollapsed(true);
     setError(null);
     try {
       const response = await fetch(
-        isStoryboard ? `/api/workflows/${workflowId}/agent/storyboard` : `/api/workflows/${workflowId}/agent`,
+        isStoryboard ? `/api/workflows/${workflowId}/agent/storyboard?view=compact` : `/api/workflows/${workflowId}/agent`,
         {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -241,7 +260,8 @@ export function StudioAgentPanel({
           isStoryboard
             ? {
                 ...(chosenStoryboardId ? { storyboardId: chosenStoryboardId } : { storyboardMarkdown: markdown }),
-                ...(text ? { requirement: text } : {}),
+                ...(text && usesModel ? { requirement: text } : {}),
+                promptMode: effectiveMode,
                 version,
                 ...(conversationId ? { conversationId } : {})
               }
@@ -273,18 +293,14 @@ export function StudioAgentPanel({
       const assistantMessage: AgentMessageItem = {
         ...(data.message || { id: `local-assistant-${Date.now()}`, role: "assistant", content: "" }),
         role: "assistant",
-        solutions: Array.isArray(data.solutions)
-          ? data.solutions.map((solution: AgentSolutionItem) => ({
-              ...solution,
-              storyboard: solution.storyboard || data.storyboard || null
-            }))
-          : []
+        solutions: data.solutions ?? data.message?.solutions ?? []
       };
       setMessages((current) => [...current, userMessage, assistantMessage]);
       setRequirement("");
-      setSelectedAssetIds([]);
+      if (!isStoryboard) setSelectedAssetIds([]);
       setAssetPickerOpen(false);
     } catch (cause) {
+      if (isStoryboard) setSourceCollapsed(false);
       const message = cause instanceof Error ? cause.message : "AI 助手生成方案失败";
       setError(message);
       toast.error(message);
@@ -294,7 +310,7 @@ export function StudioAgentPanel({
   }
 
   async function applySolution(solution: AgentSolutionItem) {
-    if (applyingId || !canEdit) return;
+    if (busy || !canEdit) return;
     setApplyingId(solution.id);
     setError(null);
     try {
@@ -307,10 +323,11 @@ export function StudioAgentPanel({
       });
       const statusData = await statusResponse.json().catch(() => ({}));
       if (!statusResponse.ok) {
-        throw new Error(statusData.error || "工作流已应用，但分镜表/方案状态同步失败，请重试");
+        throw new Error(`画布已保存，方案同步失败。${statusData.error || "请重试"}`);
       }
       const savedSolution = (statusData.solution || {}) as Partial<AgentSolutionItem>;
       const storyboardId = savedSolution.storyboardId ?? solution.storyboardId ?? null;
+      if (storyboardId) setListRefresh((value) => value + 1);
       setMessages((current) =>
         current.map((message) => ({
           ...message,
@@ -338,8 +355,10 @@ export function StudioAgentPanel({
   function newConversation() {
     setConversationId(null);
     setMessages([]);
+    setSourceCollapsed(false);
     setError(null);
-    setRequirement("");
+    setWorkflowRequirement("");
+    setStoryboardRequirement("");
     setSelectedAssetIds([]);
     setAssetPickerOpen(false);
   }
@@ -359,17 +378,20 @@ export function StudioAgentPanel({
 
   const selectedAssets = assets.filter((asset) => selectedAssetIds.includes(asset.id));
   const disabled =
-    loading || !canEdit || (mode === "workflow" && availability.loaded && !availability.available);
+    busy || !canEdit || (mode === "workflow" && !hasModel);
   const storyboardReady =
     mode === "storyboard" &&
-    (storyboardSource === "existing" ? Boolean(selectedStoryboardId.trim()) : Boolean(storyboardMarkdown.trim()));
+    (storyboardSource === "existing"
+      ? !storyboardsLoading && !storyboardListError && Boolean(selectedBoard?.shotCount)
+      : Boolean(storyboardMarkdown.trim()));
   const submitDisabled =
     disabled || (mode === "storyboard" ? !storyboardReady : !requirement.trim());
 
   return (
     <aside
-      className="absolute bottom-3 right-3 top-3 z-40 flex w-[min(440px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0d0f12]/97 shadow-[0_32px_120px_rgba(0,0,0,.7)] backdrop-blur-2xl"
+      className="absolute bottom-3 right-3 top-3 z-40 flex w-[min(440px,calc(100%-24px))] flex-col overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0d0f12]/97 text-xs shadow-[0_32px_120px_rgba(0,0,0,.7)] backdrop-blur-2xl"
       aria-label="AI 助手"
+      data-studio-agent=""
       data-testid="studio-agent-panel"
     >
       <div className="flex shrink-0 items-center gap-2.5 border-b border-white/[0.07] px-4 py-3">
@@ -379,9 +401,6 @@ export function StudioAgentPanel({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-[12px] font-semibold">
             AI 助手
-            <span className="rounded-full border border-white/[0.08] bg-white/[0.025] px-1.5 py-0.5 text-[8px] font-normal uppercase tracking-[0.08em] text-[var(--subtle)]">
-              solutions
-            </span>
           </div>
           <div className="mt-0.5 truncate text-[9px] text-[var(--subtle)]">
             {availability.label ? availability.label : "读取画布与素材，生成可选方案，由你决定是否应用"}
@@ -390,6 +409,7 @@ export function StudioAgentPanel({
         <button
           type="button"
           onClick={newConversation}
+          disabled={busy}
           className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-white/[0.05] hover:text-white"
           title="新对话"
           aria-label="新对话"
@@ -410,6 +430,7 @@ export function StudioAgentPanel({
       <div className="flex shrink-0 gap-1 border-b border-white/[0.055] px-4 py-2">
         <button
           type="button"
+          disabled={busy}
           onClick={() => { setMode("workflow"); setError(null); }}
           className={cn(
             "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] font-medium transition",
@@ -423,7 +444,8 @@ export function StudioAgentPanel({
         </button>
         <button
           type="button"
-          onClick={() => { setMode("storyboard"); setError(null); }}
+          disabled={busy}
+          onClick={() => { setMode("storyboard"); setSourceCollapsed(false); setError(null); }}
           className={cn(
             "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[10.5px] font-medium transition",
             mode === "storyboard"
@@ -433,7 +455,6 @@ export function StudioAgentPanel({
           data-testid="agent-mode-storyboard"
         >
           <Film className="size-3" /> 分镜成片
-          <span className="rounded bg-black/30 px-1 py-0.5 text-[7.5px] font-semibold uppercase tracking-[0.06em]">AI 独有</span>
         </button>
       </div>
 
@@ -452,6 +473,7 @@ export function StudioAgentPanel({
             }}
             className="min-w-0 flex-1 rounded-md border border-white/[0.07] bg-white/[0.025] px-2 py-1 text-[10px] text-[var(--muted-strong)] outline-none"
             aria-label="历史对话"
+            disabled={busy}
           >
             <option value="">新对话</option>
             {conversations.map((item) => (
@@ -465,7 +487,7 @@ export function StudioAgentPanel({
 
       <div ref={scrollRef} className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-4 py-4">
         {!messages.length && !loadingHistory ? (
-          <div className="flex h-full flex-col justify-center">
+          <div className="flex min-h-full flex-col justify-center">
             {mode === "workflow" ? (
               <>
                 <div className="mx-auto grid size-12 place-items-center rounded-2xl border border-[var(--accent)]/15 bg-[var(--accent)]/[0.06] text-[var(--accent)]">
@@ -493,9 +515,9 @@ export function StudioAgentPanel({
                 <div className="mx-auto grid size-12 place-items-center rounded-2xl border border-[var(--accent)]/20 bg-[var(--accent)]/[0.06] text-[var(--accent)]">
                   <Film className="size-5" />
                 </div>
-                <h3 className="mt-4 text-center text-sm font-semibold">分镜内容 → 分镜表 + 工作流</h3>
+                <h3 className="mt-4 text-center text-sm font-semibold">从分镜生成工作流</h3>
                 <p className="mx-auto mt-2 max-w-[330px] text-center text-[11px] leading-5 text-[var(--subtle)]">
-                  这是 AI 助手独有的「分镜成片」能力：选择已有分镜表或粘贴分镜 Markdown，AI 会补全每镜提示词，生成「逐镜头视频 → 剪辑 → 输出」工作流；应用时同时保存分镜表。
+                  选择分镜表或粘贴 Markdown。默认保留已有提示词，你可以先逐镜核对，再把方案应用到画布。
                 </p>
                 <div className="mt-5 flex flex-col gap-2">
                   <button
@@ -503,10 +525,10 @@ export function StudioAgentPanel({
                     onClick={() => { setStoryboardSource("paste"); setStoryboardMarkdown(STORYBOARD_SAMPLE); setRequirement("雨夜霓虹、电影感写实风格，镜头节奏克制"); }}
                     className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/[0.055] px-3 py-2.5 text-left text-[11px] leading-5 text-[var(--muted-strong)] transition hover:bg-[var(--accent)]/[0.09]"
                   >
-                    填入示例分镜并体验「分镜成片」
+                    试用两镜示例《雨夜追踪》
                   </button>
                   <Link href="/storyboards" className="rounded-xl border border-white/[0.06] bg-white/[0.018] px-3 py-2.5 text-[11px] text-[var(--muted)] transition hover:border-white/[0.14] hover:text-white">
-                    管理分镜表：导入 Markdown / JSON / 导出与编辑 ↗
+                    导入或编辑分镜表 ↗
                   </Link>
                 </div>
               </>
@@ -545,95 +567,60 @@ export function StudioAgentPanel({
                 {(() => {
                   const proposal = (message.solutions || []).map((solution) => solution.storyboard).find(Boolean);
                   if (!proposal) return null;
-                  const linkedStoryboardId = (message.solutions || []).map((solution) => solution.storyboardId).find(Boolean);
-                  const duration = proposal.shots.reduce((sum, shot) => sum + (Number(shot.durationSeconds) || 0), 0);
                   return (
-                    <div className="rounded-2xl border border-[var(--accent)]/20 bg-[var(--accent)]/[0.035] p-3.5" data-testid="agent-storyboard-proposal">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-[var(--accent)]">
-                            <Film className="size-3" /> AI 分镜表提案
-                          </div>
-                          <div className="mt-1 truncate text-[12px] font-semibold">{proposal.title}</div>
-                          <div className="mt-0.5 text-[10px] text-[var(--muted)]">
-                            {proposal.shots.length} 个镜头 · 预计 {duration.toFixed(1)}s · 应用工作流时同步保存
-                          </div>
-                        </div>
-                        {linkedStoryboardId ? (
-                          <Link
-                            href={`/storyboards/${linkedStoryboardId}`}
-                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--accent)]/25 bg-[var(--accent)]/[0.08] px-2 py-1.5 text-[9.5px] font-medium text-[var(--accent)] transition hover:bg-[var(--accent)]/[0.14]"
-                            data-testid="agent-open-storyboard"
-                          >
-                            <Link2 className="size-3" /> 打开分镜表
-                          </Link>
-                        ) : null}
-                      </div>
-                      <div className="mt-2.5 space-y-1">
-                        {proposal.shots.slice(0, 3).map((shot, index) => (
-                          <div key={shot.id || index} className="flex items-start gap-2 rounded-lg bg-black/20 px-2.5 py-1.5 text-[10px] leading-4">
-                            <span className="w-7 shrink-0 font-mono text-[var(--accent)]">{shot.shotNumber || String(index + 1).padStart(2, "0")}</span>
-                            <span className="min-w-0 flex-1 truncate text-[var(--muted)]">
-                              {[shot.shotSize, shot.cameraMove].filter(Boolean).join(" · ")}
-                              {shot.description ? ` — ${shot.description}` : shot.title ? ` — ${shot.title}` : ""}
-                            </span>
-                          </div>
-                        ))}
-                        {proposal.shots.length > 3 ? (
-                          <div className="text-center text-[9px] text-[var(--subtle)]">还有 {proposal.shots.length - 3} 个镜头，应用后打开分镜表查看</div>
-                        ) : null}
-                      </div>
-                      <div className="mt-2 text-[9px] leading-4 text-[var(--subtle)]">
-                        应用任一方案会一并保存此分镜表并关联当前工作流；再次应用同一轮其他方案不会重复建表。
-                      </div>
-                    </div>
+                    <StoryboardProposal
+                      proposal={proposal}
+                      storyboardId={message.solutions?.find((solution) => solution.storyboardId)?.storyboardId}
+                      metadata={message.metadata}
+                    />
                   );
                 })()}
                 {(message.solutions || []).map((solution) => {
                   const applied = solution.status === "applied";
                   const isApplying = applyingId === solution.id;
+                  const details = (
+                    <>
+                      <p className="my-2 text-[11px] leading-5 text-[var(--muted)]">{solution.summary}</p>
+                      {solution.highlights?.length ? (
+                        <ul className="list-disc space-y-1 pl-4 text-[11px] leading-4 text-[var(--muted-strong)] marker:text-[var(--accent)]">
+                          {solution.highlights.map((item) => <li key={item}>{item}</li>)}
+                        </ul>
+                      ) : null}
+                    </>
+                  );
                   return (
                     <div
                       key={solution.id}
                       className="overflow-hidden rounded-2xl border border-white/[0.08] bg-white/[0.018]"
                       data-testid={`agent-solution-${solution.id}`}
                     >
-                      <div className="flex items-start gap-2.5 px-3.5 pb-2 pt-3.5">
-                        <span className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent)]/[0.1] px-1.5 py-0.5 text-[9px] font-semibold text-[var(--accent)]">
-                          {applied ? <CheckCircle2 className="size-3" /> : <Sparkles className="size-3" />}
-                          方案 {solution.ordinal + 1}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <h4 className="text-[12px] font-semibold leading-5 text-[var(--text)]">{solution.title}</h4>
-                          <p className="mt-1 text-[10.5px] leading-5 text-[var(--muted)]">{solution.summary}</p>
-                          {solution.storyboard ? (
-                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[9px] text-[var(--accent)]">
-                              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent)]/[0.08] px-1.5 py-0.5">
-                                <Film className="size-2.5" /> 含 {solution.storyboard.shots.length} 镜分镜表
+                      <div className="px-3.5 pt-3">
+                        {solution.storyboard ? (
+                          <details>
+                            <summary className="cursor-pointer font-medium text-[var(--muted-strong)]">
+                              {message.metadata?.videoTarget
+                                ? `视频模型 · ${message.metadata.videoTarget.providerName} / ${message.metadata.videoTarget.modelName}`
+                                : "查看工作流结构"}
+                            </summary>
+                            {details}
+                          </details>
+                        ) : (
+                          <>
+                            <div className="flex items-start gap-2.5">
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent)]/[0.1] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                                {applied ? <CheckCircle2 className="size-3" /> : <Sparkles className="size-3" />}
+                                方案 {solution.ordinal + 1}
                               </span>
-                              {solution.storyboardId ? (
-                                <Link href={`/storyboards/${solution.storyboardId}`} className="inline-flex items-center gap-1 underline-offset-2 hover:underline" data-testid="agent-solution-open-storyboard">
-                                  <Link2 className="size-2.5" /> 打开分镜表
-                                </Link>
-                              ) : null}
+                              <h4 className="font-semibold leading-5">{solution.title}</h4>
                             </div>
-                          ) : null}
-                        </div>
+                            {details}
+                          </>
+                        )}
                       </div>
-                      {solution.highlights?.length ? (
-                        <ul className="mx-3.5 space-y-1 rounded-xl bg-black/20 px-3 py-2">
-                          {solution.highlights.map((item) => (
-                            <li key={item} className="flex gap-1.5 text-[10px] leading-4 text-[var(--muted-strong)]">
-                              <span className="text-[var(--accent)]">•</span>
-                              <span>{item}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-                      <div className="mt-2 flex flex-wrap items-center gap-2 px-3.5 text-[9px] text-[var(--subtle)]">
+                      <div className="mt-2 flex flex-wrap items-center gap-2 px-3.5 text-[10px] text-[var(--muted)]">
                         <span>{solution.graph?.nodes?.length ?? 0} 节点 · {solution.graph?.edges?.length ?? 0} 连接</span>
                         <span>基于 v{solution.baseVersion}</span>
-                        {solution.baseVersion !== version ? (
+                        {solution.baseVersion !== version && !applied ? (
                           <span className="inline-flex items-center gap-1 text-amber-300">
                             <TriangleAlert className="size-3" /> 画布已变化，应用将覆盖当前图
                           </span>
@@ -648,14 +635,14 @@ export function StudioAgentPanel({
                                 ? "已应用到画布 · 分镜表同步中"
                                 : "已应用到画布"
                             : solution.storyboard
-                              ? "应用后同时保存分镜表与工作流"
+                              ? "应用会替换当前画布并保存分镜表"
                               : "确认应用后才会修改当前工作流"}
                         </span>
                         <Button
                           type="button"
                           size="sm"
                           variant={applied ? "secondary" : "default"}
-                          disabled={!canEdit || Boolean(applyingId)}
+                          disabled={!canEdit || busy}
                           onClick={() => void applySolution(solution)}
                           data-testid={`agent-apply-${solution.id}`}
                         >
@@ -680,7 +667,7 @@ export function StudioAgentPanel({
               </div>
               <div className="mt-0.5 text-[9px] leading-4 text-[var(--subtle)]">
                 {mode === "storyboard"
-                  ? "先由分镜解析器识别镜头，再由 AI 补全每镜提示词；应用后才会修改工作流并保存分镜表。"
+                  ? usesModel ? "按镜头分批处理，长分镜可能需要几分钟。应用前可预览全部提示词。" : "使用已有提示词和本地模板，无需调用 AI 模型。"
                   : "LangChain 正在调用只读工具读取节点目录、模型与素材。生成不会修改工作流。"}
               </div>
             </div>
@@ -688,7 +675,16 @@ export function StudioAgentPanel({
         ) : null}
       </div>
 
-      <form onSubmit={submit} className="shrink-0 border-t border-white/[0.07] bg-[#0a0c0f]/75 p-3">
+      <form
+        onSubmit={submit}
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            if (!submitDisabled && !(mode === "storyboard" && sourceCollapsed)) void submit();
+          }
+        }}
+        className="scrollbar-thin max-h-[64%] shrink-0 overflow-y-auto border-t border-white/[0.07] bg-[#0a0c0f]/75 p-3"
+      >
         {!canEdit ? (
           <div className="mb-2 flex items-start gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-3 py-2 text-[10px] leading-4 text-[var(--subtle)]">
             <TriangleAlert className="mt-0.5 size-3 shrink-0" /> 当前只有查看权限；可以浏览历史方案，但不能生成或应用修改。
@@ -697,13 +693,20 @@ export function StudioAgentPanel({
           <div className="mb-2 flex items-start gap-2 rounded-xl border border-amber-400/15 bg-amber-400/[0.05] px-3 py-2 text-[10px] leading-4 text-amber-200">
             <TriangleAlert className="mt-0.5 size-3 shrink-0" /> 管理员尚未配置可用的 AI 助手模型，请先前往 <a className="underline" href="/settings/agent">AI 助手设置</a> 配置。
           </div>
-        ) : mode === "storyboard" && availability.loaded && !availability.available ? (
+        ) : mode === "storyboard" && !hasModel && !sourceCollapsed ? (
           <div className="mb-2 flex items-start gap-2 rounded-xl border border-sky-400/15 bg-sky-400/[0.05] px-3 py-2 text-[10px] leading-4 text-sky-200">
-            <Sparkles className="mt-0.5 size-3 shrink-0" /> 尚未配置 AI 模型：本次将使用本地分镜解析与提示词模板完成转化，仍会生成分镜表提案与可执行工作流；配置模型后可由 AI 补全每镜提示词。
+            <Sparkles className="mt-0.5 size-3 shrink-0" /> 未配置 AI 助手模型。将保留原提示词，用本地模板补全空白镜头。
           </div>
         ) : null}
 
-        {mode === "storyboard" ? (
+        {mode === "storyboard" && sourceCollapsed ? (
+          <button type="button" onClick={() => setSourceCollapsed(false)} disabled={busy}
+            className="flex w-full items-center justify-between gap-2 px-1 text-xs text-[var(--muted)] disabled:opacity-60"
+            data-testid="agent-expand-source">
+            <span className="truncate">{storyboardSource === "paste" ? "Markdown 分镜" : selectedBoard?.title || "分镜成片"}</span>
+            <span className="shrink-0 text-[var(--accent)]">调整分镜与提示词</span>
+          </button>
+        ) : mode === "storyboard" ? (
           <div className="mb-2 space-y-2 rounded-xl border border-[var(--accent)]/15 bg-[var(--accent)]/[0.025] p-2.5" data-testid="agent-storyboard-source">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-[var(--accent)]">
@@ -713,6 +716,7 @@ export function StudioAgentPanel({
                 <button
                   type="button"
                   onClick={() => setStoryboardSource("existing")}
+                  disabled={busy}
                   className={cn("rounded-md px-2 py-0.5 text-[9px] transition", storyboardSource === "existing" ? "bg-white/[0.1] text-white" : "text-[var(--subtle)] hover:text-white")}
                   data-testid="agent-storyboard-existing-tab"
                 >
@@ -721,6 +725,7 @@ export function StudioAgentPanel({
                 <button
                   type="button"
                   onClick={() => setStoryboardSource("paste")}
+                  disabled={busy}
                   className={cn("rounded-md px-2 py-0.5 text-[9px] transition", storyboardSource === "paste" ? "bg-white/[0.1] text-white" : "text-[var(--subtle)] hover:text-white")}
                   data-testid="agent-storyboard-paste-tab"
                 >
@@ -740,27 +745,31 @@ export function StudioAgentPanel({
                 >
                   <option value="">{storyboardsLoading ? "读取分镜表…" : "选择一份分镜表"}</option>
                   {storyboards.map((storyboard) => (
-                    <option key={storyboard.id} value={storyboard.id}>
-                      {storyboard.title} · {storyboard.shots.length} 镜
+                    <option key={storyboard.id} value={storyboard.id} disabled={!storyboard.shotCount}>
+                      {storyboard.title} · {storyboard.shotCount} 镜
                     </option>
                   ))}
                 </select>
-                {!storyboardsLoading && !storyboards.length ? (
+                {storyboardListError ? (
+                  <p className="text-xs text-amber-200">{storyboardListError} <button type="button" className="underline" onClick={() => setListRefresh((value) => value + 1)}>重试</button></p>
+                ) : !storyboardsLoading && !storyboards.length ? (
                   <p className="text-[9px] leading-4 text-[var(--subtle)]">
                     还没有分镜表。可切换到「粘贴 Markdown」，或先到 <Link href="/storyboards" className="text-[var(--accent)] hover:underline">分镜表</Link> 导入/创建。
                   </p>
-                ) : (
-                  <p className="text-[9px] leading-4 text-[var(--subtle)]">
-                    应用方案时会用 AI 规范化后的镜头与提示词更新这份分镜表，并关联当前工作流。
+                ) : selectedBoard ? (
+                  <p className="text-[10px] leading-4 text-[var(--muted)]">
+                    {selectedBoard.shotCount
+                      ? `${selectedBoard.totalDurationSeconds} 秒 · 已填提示词 ${selectedBoard.promptCount}/${selectedBoard.shotCount} 镜。应用会更新原表并关联当前工作流。`
+                      : "这份分镜表还没有镜头，请先添加镜头。"}
                   </p>
-                )}
+                ) : null}
               </div>
             ) : (
               <div className="space-y-1.5">
                 <textarea
                   value={storyboardMarkdown}
                   onChange={(event) => { setStoryboardMarkdown(event.target.value); setStoryboardSource("paste"); }}
-                  rows={5}
+                  rows={3}
                   placeholder="粘贴分镜 Markdown：支持带表头的分镜表格，或「镜头 01：标题」+「景别：…」「画面：…」的字段块。"
                   className="block w-full resize-y rounded-lg border border-white/[0.09] bg-[#0b0d10] px-2.5 py-2 font-mono text-[10px] leading-[17px] text-[var(--text)] outline-none placeholder:font-sans placeholder:text-[var(--subtle)] focus:border-[var(--accent)]/30"
                   aria-label="分镜 Markdown"
@@ -774,6 +783,24 @@ export function StudioAgentPanel({
                   <span className="text-[8.5px] text-[var(--subtle)]">应用时新建分镜表，不覆盖已有分镜表</span>
                 </div>
               </div>
+            )}
+            <label className="flex items-center justify-between gap-3 text-[11px] text-[var(--muted-strong)]">
+              提示词处理
+              <select aria-label="提示词处理" data-testid="agent-prompt-mode"
+                className="min-w-0 rounded-lg border border-white/10 bg-[var(--panel)] px-2 py-1.5"
+                value={effectiveMode} disabled={disabled || !hasModel}
+                onChange={(event) => setPromptMode(event.target.value as StoryboardPromptMode)}>
+                <option value="missing">AI 只补空白，保留原文</option>
+                <option value="rewrite">AI 润色全部镜头</option>
+                <option value="local">仅用本地模板补空白</option>
+              </select>
+            </label>
+            {hasModel && (
+              <p className="text-[10px] leading-4 text-[var(--muted)]">
+                {effectiveMode === "rewrite" ? "将分批请求 AI 改写全部提示词，应用前可逐镜核对。"
+                  : usesModel ? "仅将缺少提示词的镜头送给 AI，分批处理长分镜。"
+                    : "本次无需调用 AI 助手模型。"}
+              </p>
             )}
           </div>
         ) : null}
@@ -829,24 +856,19 @@ export function StudioAgentPanel({
           </div>
         ) : null}
 
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.022] focus-within:border-[var(--accent)]/25">
-          {mode === "storyboard" ? (
-            <div className="px-3 pt-2 text-[9px] font-medium text-[var(--subtle)]">补充要求（可选）· 风格、节奏、模型偏好</div>
+        <div hidden={mode === "storyboard" && sourceCollapsed} className="rounded-xl border border-white/[0.08] bg-white/[0.022] focus-within:border-[var(--accent)]/25">
+          {mode === "storyboard" && usesModel ? (
+            <div className="px-3 pt-2 text-[10px] font-medium text-[var(--subtle)]">AI 提示词补充要求（可选）</div>
           ) : null}
           <textarea
+            hidden={mode === "storyboard" && !usesModel}
             value={requirement}
             onChange={(event) => setRequirement(event.target.value)}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-                event.preventDefault();
-                void submit();
-              }
-            }}
             rows={mode === "storyboard" ? 2 : 3}
             maxLength={4000}
             placeholder={
               mode === "storyboard"
-                ? "例如：冷色霓虹、写实胶片风格；每镜 5 秒左右；人物表情克制…（可留空）"
+                ? "例如，冷色霓虹、写实胶片风格，人物表情克制…"
                 : "描述你的视频制作需求，例如：把现有素材剪成 3 镜头短片，并加入推镜运镜和轻快音乐…"
             }
             className="block w-full resize-none bg-transparent px-3 py-2.5 text-[11px] leading-5 text-[var(--text)] outline-none placeholder:text-[var(--subtle)]"
@@ -867,11 +889,9 @@ export function StudioAgentPanel({
                   <ImageIcon className="size-3" /> 关联素材{selectedAssetIds.length ? ` (${selectedAssetIds.length})` : ""}
                 </button>
               ) : (
-                <span className="inline-flex items-center gap-1 px-1 text-[8.5px] text-[var(--accent)]/80">
-                  <Sparkles className="size-2.5" /> AI 独有 · 同步保存分镜表 + 工作流
-                </span>
+                <span className="px-1 text-[10px] text-[var(--muted)]">先预览，应用后保存</span>
               )}
-              <span className="hidden text-[8px] text-[var(--subtle)] sm:inline">Ctrl/⌘ + Enter 发送</span>
+              {(mode === "workflow" || usesModel) && <span className="hidden text-[8px] text-[var(--subtle)] sm:inline">Ctrl/⌘ + Enter 发送</span>}
             </div>
             <Button type="submit" size="sm" disabled={submitDisabled} data-testid="agent-submit">
               {loading ? <LoaderCircle className="size-3 animate-spin" /> : mode === "storyboard" ? <Film className="size-3" /> : <Send className="size-3" />}

@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   apiUser: vi.fn(),
   assertWorkflowAccess: vi.fn(),
   generateAgentProposals: vi.fn(),
+  convertStoryboardToWorkflow: vi.fn(),
   getAgentConversationList: vi.fn(),
   getAgentConversationDetail: vi.fn(),
   updateAgentSolutionStatus: vi.fn()
@@ -25,8 +26,13 @@ vi.mock("@/lib/agent/web-agent", () => ({
   updateAgentSolutionStatus: mocks.updateAgentSolutionStatus
 }));
 
+vi.mock("@/lib/agent/storyboard-agent", () => ({
+  convertStoryboardToWorkflow: mocks.convertStoryboardToWorkflow
+}));
+
 import { HttpError } from "@/lib/http";
 import { GET as getAgent, POST as generateProposals } from "@/app/api/workflows/[id]/agent/route";
+import { POST as convertStoryboard } from "@/app/api/workflows/[id]/agent/storyboard/route";
 import { PATCH as patchSolution } from "@/app/api/agent/solutions/[id]/route";
 
 const user = { id: "user-1", username: "user", email: null, name: "User", role: "user" as const };
@@ -216,6 +222,29 @@ describe("POST /api/workflows/[id]/agent", () => {
     response = await generateProposals(jsonRequest("/api/workflows/wf-1/agent", "POST", body), workflowContext);
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: "You do not have permission to edit this workflow" });
+  });
+});
+
+describe("POST /api/workflows/[id]/agent/storyboard", () => {
+  const path = "/api/workflows/wf-1/agent/storyboard";
+  it("keeps the original response by default and sends a single graph to Studio", async () => {
+    const result = {
+      ...generationResult,
+      assistantMessage: { ...generationResult.assistantMessage, solutions: generationResult.solutions }
+    };
+    mocks.convertStoryboardToWorkflow.mockResolvedValue(result);
+    const body = { storyboardId: "sb-1", promptMode: "missing", version: 3 };
+    const full = await convertStoryboard(jsonRequest(path, "POST", body), workflowContext);
+    expect(await full.json()).toEqual({ ...result, message: result.assistantMessage });
+    const compact = await convertStoryboard(jsonRequest(path + "?view=compact", "POST", body), workflowContext);
+    expect(await compact.json()).toEqual({ conversation, userMessage: result.userMessage, message: result.assistantMessage });
+    expect(mocks.convertStoryboardToWorkflow).toHaveBeenCalledWith(expect.objectContaining({ ...body, actor: user, workflowId: "wf-1" }));
+  });
+
+  it("rejects unknown prompt modes before calling the model", async () => {
+    const response = await convertStoryboard(jsonRequest(path, "POST", { storyboardId: "sb-1", promptMode: "auto" }), workflowContext);
+    expect(response.status).toBe(400);
+    expect(mocks.convertStoryboardToWorkflow).not.toHaveBeenCalled();
   });
 });
 

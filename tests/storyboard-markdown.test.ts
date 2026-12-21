@@ -5,6 +5,7 @@ import {
 } from "@/lib/storyboard-markdown";
 import {
   buildStoryboardShotPrompt,
+  MAX_STORYBOARD_SHOTS,
   createEmptyStoryboardShot,
   normalizeStoryboardShots,
   serializeStoryboardExport,
@@ -69,6 +70,25 @@ const whiteModel = (): WhiteModelDto => ({
 });
 
 describe("parseStoryboardMarkdown", () => {
+  it("只在确实截掉多余镜头时给出提示", () => {
+    const markdown = [
+      "| 镜号 | 画面 |", "| --- | --- |",
+      ...Array.from({ length: MAX_STORYBOARD_SHOTS }, (_, i) => `| ${i + 1} | 镜头 ${i + 1} |`)
+    ].join("\n");
+    expect(parseStoryboardMarkdown(markdown).warnings).toEqual([]);
+    const overflow = parseStoryboardMarkdown(markdown + "\n| 81 | 结尾 |");
+    expect(overflow.shots).toHaveLength(MAX_STORYBOARD_SHOTS);
+    expect(overflow.warnings.join("")).toContain("已忽略");
+  });
+
+  it("最长镜头 ID 去重和本地补词后仍可保存", () => {
+    const shot = createEmptyStoryboardShot({ id: "x".repeat(100), description: "雪".repeat(4000), shotSize: "远景" });
+    const shots = normalizeStoryboardShots([shot, shot, shot]);
+    expect(new Set(shots.map((item) => item.id)).size).toBe(3);
+    expect(normalizeStoryboardShots(shots)).toEqual(shots);
+    expect(buildStoryboardShotPrompt(shot, []).length).toBeLessThanOrEqual(4000);
+  });
+
   it("解析 Markdown 分镜表格：别名表头、时长、人物、白模与 <br>", () => {
     const md = [
       "# 《雨夜追踪》分镜表",

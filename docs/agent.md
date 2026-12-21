@@ -75,7 +75,7 @@ MCP 资源包括 `novaflow://node-catalog`、`novaflow://workflows/{workflowId}`
 管理员进入 **管理后台 → AI 助手**（`/settings/agent`）：
 
 - 支持预设：OpenAI、DeepSeek、通义千问 / DashScope、Moonshot / Kimi、SiliconFlow、OpenRouter、Anthropic Claude、Google Gemini、Ollama 本地模型、自定义 OpenAI 兼容服务。
-- 可配置名称、Provider 类型、Base URL、模型 ID、API Key、Temperature、是否支持视觉 / 音频、是否启用、是否默认。OpenAI 兼容与 Ollama 使用自定义 Base URL；Anthropic 与 Google 也可填写代理/自定义端点，留空时使用官方地址。
+- 可配置名称、Provider 类型、Base URL、模型 ID、API Key、Temperature、是否支持视觉 / 音频、是否启用、是否默认。Anthropic 与 Google 也可填写自定义端点。Anthropic 地址留空时，SDK 会依次读取服务进程的 `ANTHROPIC_API_URL`、`ANTHROPIC_BASE_URL`，都未设置时使用官方地址。
 - API Key 使用 AES-256-GCM 在服务端加密保存；读取接口只返回 `hasApiKey` 标记，不返回明文。
 - Studio 默认使用已启用的默认配置；没有可用配置时，AI 助手会提示先去设置页配置。
 
@@ -88,11 +88,11 @@ MCP 资源包括 `novaflow://node-catalog`、`novaflow://workflows/{workflowId}`
 5. 点击「应用此方案」后，方案 graph 才写入当前画布（进入撤销栈并自动保存），同时记录方案为 `applied`。生成阶段不会修改工作流、不会启动任务。
 6. 对话与方案持久化在当前工作流/用户下，可通过「历史对话」继续或点击「新对话」重新开始。
 
-### 人物/白模上下文与分镜成片（v1.11.0）
+### 人物、白模与分镜成片
 
 - 系统提示词会附上当前用户的人物定义与白模设计目录（ID、定位、外貌、关系、站位摘要）。助手生成 `video` 节点时可在 config 中写入 `characterIds`、`whiteModelId`、`referenceSource`，由 Worker 在生成前注入人物设定、关系、白模机位与相对位置；助手不能编造 ID，也不会直接修改人物/白模库。
-- AI 面板新增「分镜成片」模式（AI 助手独有）：选择已有分镜表或粘贴 Markdown，AI 先解析镜头并补全每镜提示词，再确定性地生成「逐镜头视频节点 → 显式 `sourceIndex` 剪辑节点 → 输出」。未配置 AI 模型或调用失败时回退到本地提示词模板，仍可生成工作流。
-- 应用分镜方案时，服务端会先同步创建/更新分镜表（带 `storyboardId` 返回），再记录方案 applied；同轮多方案共享一份分镜表，不重复建表。手动分镜/人物/白模 API 不接受 graph，只有 AI 助手链路能把分镜转成分镜表 + 工作流。
+- 在「分镜成片」选择已有分镜表或粘贴 Markdown。默认只补空白，可选择润色全部镜头或仅用本地模板。通过「查看全部镜头与提示词」搜索镜头、核对画面和提示词来源。没有可用 AI 模型时仍可生成工作流。
+- 每个镜头有自己的提示词、视频和剪辑节点。应用时先保存画布，再创建或更新分镜表，最后记录方案状态。原表版本有变化时会另存方案副本。同轮方案共享一张表。助手内的 Ctrl/⌘ + Enter 用于提交需求，不会运行画布。
 - 完整说明见 [分镜表、人物定义与白模设计](preproduction.md)。
 
 ### 多模态素材理解
@@ -111,7 +111,8 @@ MCP 资源包括 `novaflow://node-catalog`、`novaflow://workflows/{workflowId}`
 ### API 摘要
 
 - `POST /api/workflows/[id]/agent`：提交 `{ requirement, graph, version, conversationId?, assetIds?, profileId? }`；返回 `conversation`、`userMessage`、`message`/`assistantMessage`、`solutions`、`model`。
-- `POST /api/workflows/[id]/agent/storyboard`：AI 助手「分镜成片」；提交 `{ storyboardId | storyboardMarkdown, requirement?, version?, conversationId?, profileId? }`，返回带 `storyboard` 的方案；应用时 `PATCH /api/agent/solutions/[id]` 同步分镜并返回 `storyboardId`。
+- `GET /api/storyboards?view=summary` 返回列表摘要，含 `shotCount`、`totalDurationSeconds` 和 `promptCount`。省略 `view` 保留完整列表格式。
+- `POST /api/workflows/[id]/agent/storyboard` 接收 `storyboardId` 或 `storyboardMarkdown`，可附带 `requirement`、`version`、`conversationId`、`profileId` 和 `promptMode`。Studio 默认发送 `missing` 只补空白，`local` 只用模板，`rewrite` 润色全部镜头。旧客户端省略该参数时沿用 `rewrite`。使用 `?view=compact` 时只在 `message.solutions` 返回一次方案和分镜，`message.metadata.promptSources` 与镜头顺序一致。
 - `GET /api/workflows/[id]/agent`：无参数返回会话列表；`?conversationId=` 返回消息与方案。
 - `PATCH /api/agent/solutions/[id]`：`{ status: "applied" | "dismissed" }`。
 - 管理接口：`/api/agent/llm-profiles`（GET/POST）、`/api/agent/llm-profiles/[id]`（PATCH/DELETE）、`/api/agent/availability`（登录用户）。

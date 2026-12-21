@@ -32,8 +32,9 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/primitives";
 import { Button } from "@/components/ui/button";
 import { Input, Select, Textarea } from "@/components/ui/primitives";
-import { cn, formatDate, formatDuration } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import {
+  MAX_STORYBOARD_SHOTS,
   STORYBOARD_CAMERA_MOVES,
   STORYBOARD_SHOT_SIZES,
   createEmptyStoryboardShot,
@@ -112,6 +113,8 @@ export function StoryboardEditor({
     ? whiteModels.find((model) => model.id === selectedShot.whiteModelId) || null
     : null;
   const totalDuration = storyboardTotalDuration(storyboard.shots);
+  const atShotLimit = storyboard.shots.length >= MAX_STORYBOARD_SHOTS;
+  const missingPrompts = storyboard.shots.filter((shot) => !shot.prompt.trim()).length;
   const activeWorkflow = workflows.find((workflow) => workflow.id === storyboard.workflowId);
 
   const markDirty = useCallback(() => {
@@ -204,12 +207,11 @@ export function StoryboardEditor({
     const ok = await promise;
     savingRef.current = false;
     savePromiseRef.current = null;
-    if (pendingSaveRef.current && saveStatus !== "conflict") {
-      pendingSaveRef.current = false;
-      return saveStoryboard();
-    }
+    const pending = pendingSaveRef.current;
+    pendingSaveRef.current = false;
+    if (ok && pending && dirtyRef.current) return saveStoryboard();
     return ok;
-  }, [saveStatus]);
+  }, []);
 
   // Debounced auto-save (1.3s after the last edit).
   useEffect(() => {
@@ -217,7 +219,7 @@ export function StoryboardEditor({
       firstRenderRef.current = false;
       return;
     }
-    if (!dirtyRef.current || saveStatus === "conflict") return;
+    if (!dirtyRef.current || saveStatus !== "dirty") return;
     const timer = window.setTimeout(() => {
       void saveStoryboard();
     }, 1300);
@@ -229,7 +231,7 @@ export function StoryboardEditor({
     while ((savingRef.current || dirtyRef.current || pendingSaveRef.current) && guard < 6) {
       guard += 1;
       if (savingRef.current && savePromiseRef.current) {
-        await savePromiseRef.current;
+        if (!(await savePromiseRef.current)) return false;
       } else if (dirtyRef.current) {
         const ok = await saveStoryboard();
         if (!ok) return false;
@@ -253,7 +255,7 @@ export function StoryboardEditor({
   }
 
   function duplicateShot(shot: StoryboardShot) {
-    const copy = { ...shot, id: createEmptyStoryboardShot().id, title: shot.title ? `${shot.title}（副本）` : "（副本）" };
+    const copy = { ...shot, id: createEmptyStoryboardShot().id, videoNodeId: "", title: `${shot.title.slice(0, 116)}（副本）` };
     applyStoryboard((current) => {
       const index = current.shots.findIndex((item) => item.id === shot.id);
       const shots = [...current.shots];
@@ -480,7 +482,8 @@ export function StoryboardEditor({
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-white/[0.055] pt-3 text-[11px] text-[var(--muted)]">
           <span className="inline-flex items-center gap-1.5"><Film className="size-3.5 text-[var(--accent)]" /> {storyboard.shots.length} 个镜头</span>
-          <span className="inline-flex items-center gap-1.5"><Clock3 className="size-3.5" /> 预计总时长 {formatDuration(totalDuration)}（{totalDuration.toFixed(1)}s）</span>
+          <span className="inline-flex items-center gap-1.5"><Clock3 className="size-3.5" /> 预计总时长 {totalDuration.toFixed(1)} 秒</span>
+          <span>已填提示词 {storyboard.shots.length - missingPrompts}/{storyboard.shots.length} 镜</span>
           <span>更新时间 {formatDate(storyboard.updatedAt)}</span>
           <span className="ml-auto inline-flex items-center gap-1.5 text-[var(--subtle)]">
             <Sparkles className="size-3.5 text-[var(--accent)]" />
@@ -492,7 +495,7 @@ export function StoryboardEditor({
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <h2 className="text-[13px] font-semibold">镜头清单</h2>
-          <span className="text-[11px] text-[var(--subtle)]">点击行后在右侧编辑完整字段；拖动/上下按钮调整镜头顺序</span>
+          <span className="text-[11px] text-[var(--subtle)]">{atShotLimit ? `已达 ${MAX_STORYBOARD_SHOTS} 镜上限，可另建分镜表` : "点击镜头编辑详情，用上下按钮调整顺序"}</span>
         </div>
         <div className="flex items-center gap-2">
           <Link href="/characters" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] text-[var(--muted)] transition hover:bg-white/[0.05] hover:text-white">
@@ -501,7 +504,7 @@ export function StoryboardEditor({
           <Link href="/white-models" className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11.5px] text-[var(--muted)] transition hover:bg-white/[0.05] hover:text-white">
             <WandSparkles className="size-3.5" /> 白模设计
           </Link>
-          <Button size="sm" onClick={addShot} data-testid="storyboard-add-shot">
+          <Button size="sm" onClick={addShot} disabled={atShotLimit} data-testid="storyboard-add-shot">
             <Plus className="size-3.5" /> 添加镜头
           </Button>
         </div>
@@ -638,6 +641,7 @@ export function StoryboardEditor({
                             type="button"
                             className="grid size-7 place-items-center rounded-lg text-[var(--subtle)] transition hover:bg-white/[0.06] hover:text-white"
                             onClick={(event) => { event.stopPropagation(); duplicateShot(shot); }}
+                            disabled={atShotLimit}
                             title="复制镜头"
                             aria-label="复制镜头"
                           >

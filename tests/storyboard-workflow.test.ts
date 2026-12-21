@@ -185,6 +185,18 @@ describe("buildStoryboardWorkflow", () => {
     expect(built.warnings.join(" ")).toContain("没有镜头");
     expect(GraphSchema.safeParse(built.graph).success).toBe(true);
   });
+
+  it("长分镜的节点和连接提示与实际工作流一致", () => {
+    const built = buildStoryboardWorkflow({
+      title: "长分镜",
+      shots: normalizeStoryboardShots(Array.from({ length: 60 }, () => ({ description: "湖面" }))),
+      characters: [], whiteModels: [], target: null
+    });
+    const graph = GraphSchema.parse(built.graph);
+    expect(graph.nodes).toHaveLength(182);
+    expect(graph.edges).toHaveLength(181);
+    expect(built.warnings.join(" ")).toContain("182 个节点与 181 条边");
+  });
 });
 
 describe("AI 助手人物/白模上下文", () => {

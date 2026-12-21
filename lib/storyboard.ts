@@ -20,6 +20,9 @@ export const STORYBOARD_SHOT_SIZES = ["远景", "全景", "中景", "近景", "�
 export const STORYBOARD_CAMERA_MOVES = ["固定", "推镜", "拉镜", "摇镜", "移镜", "跟拍", "升降", "环绕", "手持", "变焦", "其他"] as const;
 export const STORYBOARD_TRANSITIONS = ["硬切", "淡入淡出", "叠化", "左擦除", "右滑动", "圆形展开"] as const;
 export const MAX_STORYBOARD_SHOTS = 80;
+export const STORYBOARD_PROMPT_MODES = ["missing", "rewrite", "local"] as const;
+export type StoryboardPromptMode = (typeof STORYBOARD_PROMPT_MODES)[number];
+export type StoryboardPromptSource = "ai" | "original" | "template";
 
 const OptionalText = (max: number) => z.string().trim().max(max).default("");
 
@@ -77,6 +80,12 @@ export type StoryboardDto = StoryboardInput & {
   totalDurationSeconds?: number;
 };
 
+export type StoryboardSummary = Omit<StoryboardDto, "shots" | "sourceMarkdown" | "shotCount" | "totalDurationSeconds"> & {
+  shotCount: number;
+  totalDurationSeconds: number;
+  promptCount: number;
+};
+
 export type StoryboardWorkflowExport = {
   format: "novaflow.storyboard";
   formatVersion: 1;
@@ -124,7 +133,8 @@ export function normalizeStoryboardShots(
     let id = parsed.id || idFactory();
     let suffix = 2;
     while (used.has(id)) {
-      id = `${parsed.id || "shot"}-${suffix}`;
+      const ending = `-${suffix}`;
+      id = (parsed.id || "shot").slice(0, 100 - ending.length) + ending;
       suffix += 1;
     }
     used.add(id);
@@ -225,8 +235,8 @@ export function buildStoryboardShotPrompt(
   characters: CharacterPromptInput[],
   whiteModel?: (WhiteModelInput & { id?: string; name?: string }) | null
 ): string {
-  const names = shotCharacterNames(shot, characters as Array<Pick<CharacterInput, "name" | "aliases"> & { id?: string }>);
   if (shot.prompt.trim()) return shot.prompt.trim();
+  const names = shotCharacterNames(shot, characters as Array<Pick<CharacterInput, "name" | "aliases"> & { id?: string }>);
   const parts: string[] = [];
   const framing = [shot.shotSize, shot.cameraAngle, shot.cameraMove].map((part) => part.trim()).filter(Boolean).join("，");
   parts.push(`${framing ? `${framing}。` : ""}${shot.description.trim() || shot.title.trim() || "电影感叙事镜头"}`);
@@ -261,7 +271,7 @@ export function buildStoryboardShotPrompt(
   if (shot.dialogue) parts.push(`画面情绪需配合台词（不生成字幕）：${shot.dialogue.slice(0, 200)}`);
   if (shot.sound) parts.push(`环境声/氛围：${shot.sound.slice(0, 120)}`);
   parts.push("电影级写实质感，光影统一，镜头运动自然，人物动作与视线方向清晰。");
-  return parts.join("\n");
+  return parts.join("\n").slice(0, 4000).trim();
 }
 
 /** Full prompt preview including the same character/blocking block the worker appends. */
