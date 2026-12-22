@@ -2,7 +2,7 @@
 
 轻量、自托管的节点式 AI 视频创作工作台。把分镜、人物设定、白模站位、Prompt、参考图、视频模型、剪辑、拼接、抽帧与输出组织成可复用 DAG，在浏览器里完成从前期设定到成片的整个流程。
 
-**当前版本：v1.13.1**（2026-12-22）· [发布说明](docs/release-notes-v1.13.1.md) · [下载最新版](https://github.com/jxy162/novaflow-studio/releases/latest) · [前期设定文档](docs/preproduction.md)
+**当前版本：v1.14.0**（2026-12-22）· [发布说明](docs/release-notes-v1.14.0.md) · [下载最新版](https://github.com/jxy162/novaflow-studio/releases/latest) · [前期设定文档](docs/preproduction.md)
 
 > 设计参考了 ReUI 的现代组件质感与 LibTV 的创作工作台信息架构，但代码、交互和执行引擎均为独立实现。
 ![NovaFlow Studio 工作流编辑器](docs/studio.png)
