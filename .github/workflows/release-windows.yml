@@ -1,0 +1,170 @@
+name: Publish Windows release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  VERSION: "1.14.1"
+
+jobs:
+  build:
+    name: Build Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.34.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - name: Validate release tag and package version
+        shell: pwsh
+        run: |
+          if ("${{ github.ref_name }}" -ne "v$env:VERSION") {
+            throw "Unexpected release tag: ${{ github.ref_name }}"
+          }
+          $packageVersion = node -p "require('./package.json').version"
+          if ($packageVersion -ne $env:VERSION) {
+            throw "Package version $packageVersion does not match $env:VERSION"
+          }
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Prepare desktop runtime
+        run: pnpm desktop:prepare
+
+      - name: Validate desktop runtime
+        shell: pwsh
+        run: |
+          $standalone = Get-ChildItem .next/standalone -Recurse -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -in @("runtime", "release") }
+          if ($standalone) {
+            throw ".next/standalone contains unexpected runtime or release output"
+          }
+          $envFiles = Get-ChildItem desktop/runtime -Recurse -Force -File |
+            Where-Object { $_.Name -eq ".env" -or $_.Name.StartsWith(".env.") }
+          if ($envFiles) {
+            throw "desktop/runtime contains environment files"
+          }
+          node scripts/smoke-desktop-runtime.mjs desktop/runtime --expected-arch x64
+
+      - name: Build NSIS installer
+        run: pnpm exec electron-builder --win nsis --publish never
+
+      - name: Validate installer output
+        shell: pwsh
+        run: |
+          $expected = @(
+            "release/NovaFlow-Studio-Setup-$env:VERSION.exe",
+            "release/NovaFlow-Studio-Setup-$env:VERSION.exe.blockmap",
+            "release/latest.yml"
+          )
+          foreach ($file in $expected) {
+            if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+              throw "Missing release artifact: $file"
+            }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            release/NovaFlow-Studio-Setup-${{ env.VERSION }}.exe
+            release/NovaFlow-Studio-Setup-${{ env.VERSION }}.exe.blockmap
+            release/latest.yml
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Create GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: release
+
+      - name: Validate artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f "release/NovaFlow-Studio-Setup-${VERSION}.exe"
+          test -f "release/NovaFlow-Studio-Setup-${VERSION}.exe.blockmap"
+          test -f release/latest.yml
+          test "$(find release -maxdepth 1 -type f | wc -l | tr -d ' ')" = "3"
+
+      - name: Create release and upload installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            "release/NovaFlow-Studio-Setup-${VERSION}.exe" \
+            "release/NovaFlow-Studio-Setup-${VERSION}.exe.blockmap" \
+            "release/latest.yml" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "NovaFlow Studio ${VERSION}" \
+            --notes-file "docs/release-notes-v${VERSION}.md"
+
+      - name: Verify published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json tagName,isDraft,isPrerelease,assets \
+            > /tmp/release.json
+          jq -e --arg tag "$RELEASE_TAG" --arg version "$VERSION" '
+            .tagName == $tag
+            and .isDraft == false
+            and .isPrerelease == false
+            and ([.assets[].name] | sort) == ([
+              "NovaFlow-Studio-Setup-" + $version + ".exe",
+              "NovaFlow-Studio-Setup-" + $version + ".exe.blockmap",
+              "latest.yml"
+            ] | sort)
+          ' /tmp/release.json >/dev/null
+
+          {
+            echo "Published ${RELEASE_TAG}"
+            echo
+            sha256sum "release/NovaFlow-Studio-Setup-${VERSION}.exe"
+            ls -lh "release/NovaFlow-Studio-Setup-${VERSION}.exe"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -4,6 +4,23 @@ export function isHappyWan(model: string) {
   return /^happywan(?:-prime)?$/i.test(model.trim());
 }
 
+export function framePairInstructions(config: Record<string, unknown>) {
+  const text = (key: string) => (typeof config[key] === "string" ? config[key].trim() : "");
+  const sceneDirection = text("sceneDirection");
+  const matchIn = text("matchIn");
+  const matchOut = text("matchOut");
+
+  return [
+    "静态帧控制：连线图片作为视频请求的 first_frame，指定图片作为 last_frame；按模型接口的首尾帧控制生成。",
+    sceneDirection ? `场景与固定条件：${sceneDirection}` : "",
+    matchIn ? `承接上镜结束状态：${matchIn}` : "",
+    matchOut ? `为下镜保留衔接状态：${matchOut}` : "",
+    "首尾帧之间只补足连续、合理的动作。人物外观与服饰遵循人物设定，保持道具数量、左右位置、视线和运动方向稳定。"
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export function continuityPlan(
   config: Record<string, unknown>,
   characters: CharacterDto[],

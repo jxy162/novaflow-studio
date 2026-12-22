@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { blockingGuide } from "@/lib/blocking";
 import { CharacterInputSchema, WhiteModelInputSchema } from "@/lib/character";
-import { continuityPlan } from "@/lib/continuity";
+import { continuityPlan, framePairInstructions } from "@/lib/continuity";
 import { joinFixedTimeline, replaceAudio, subtitleText, titleTrack, validateFinishing } from "@/lib/finishing";
 import { buildProviderBody } from "@/lib/providers/custom";
 import { resolveGenerationEndpoint } from "@/lib/providers/config";
@@ -64,6 +64,39 @@ describe("visual continuity", () => {
       { url: "a", type: "first_frame" }
     ]);
     expect(JSON.parse(buildProviderBody(endpoint, request, {})).parameters.ratio).toBe("16:9");
+  });
+  it("sends dedicated first and last frames and rejects mixed reference images", () => {
+    const firstFrameUrl = "https://a.test/first.jpg";
+    const lastFrameUrl = "https://a.test/last.jpg";
+    const body = JSON.parse(
+      buildProviderBody(endpoint, { ...request, imageUrl: firstFrameUrl, lastFrameUrl }, {})
+    );
+    expect(body.input.media).toEqual([
+      { type: "first_frame", url: firstFrameUrl },
+      { type: "last_frame", url: lastFrameUrl }
+    ]);
+    expect(body.parameters).toMatchObject({ ratio: "16:9", reference_task_type: "auto" });
+    expect(body.input.media.some((item: { type: string }) => item.type === "reference_image")).toBe(false);
+    expect(() =>
+      buildProviderBody(
+        endpoint,
+        { ...request, imageUrl: firstFrameUrl, lastFrameUrl, referenceImages: [{ url: "https://a.test/role.jpg" }] },
+        {}
+      )
+    ).toThrow();
+    expect(() => buildProviderBody(endpoint, { ...request, lastFrameUrl }, {})).toThrow();
+  });
+  it("adds scene and shot-match instructions to first/last-frame prompts", () => {
+    const direction = framePairInstructions({
+      sceneDirection: "桥栏始终位于画面右侧",
+      matchIn: "前镜的手仍停在书页上",
+      matchOut: "笔尖停在纸面上方"
+    });
+    expect(direction).toContain("场景与固定条件：桥栏始终位于画面右侧");
+    expect(direction).toContain("承接上镜结束状态：前镜的手仍停在书页上");
+    expect(direction).toContain("为下镜保留衔接状态：笔尖停在纸面上方");
+    expect(direction).toContain("first_frame");
+    expect(direction).toContain("last_frame");
   });
   it("uses shared scene images and respects the reachability of paid nodes", () => {
     const shots = [1, 2].map((n) =>

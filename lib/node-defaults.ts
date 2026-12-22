@@ -36,6 +36,7 @@ export const NODE_DEFAULT_CONFIG: Record<WorkflowNodeType, Record<string, unknow
     characterIds: [],
     whiteModelId: "",
     referenceSource: "auto",
+    staticLastFrameAssetId: "",
     extra: {},
     endpointOverride: {},
     requestBodyOverride: ""

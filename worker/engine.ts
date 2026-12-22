@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 import { createAsset, getAsset } from "../lib/assets";
 import { chooseReferenceAsset } from "../lib/character";
-import { continuityPlan, isHappyWan } from "../lib/continuity";
+import { continuityPlan, framePairInstructions, isHappyWan } from "../lib/continuity";
 import { blockingGuide } from "../lib/blocking";
 import { loadCharacterGenerationContext } from "../lib/character-service";
 import { downloadProviderMedia } from "../lib/providers/download";
@@ -22,6 +22,7 @@ import {
 } from "../lib/media";
 import { assertSafeOutboundUrl } from "../lib/providers/http";
 import { generateImage, generateVideo, getProvider } from "../lib/providers";
+import { resolveGenerationEndpoint } from "../lib/providers/config";
 import { ensureConfiguredStorage, type StorageSettings } from "../lib/storage";
 import { resolveClipSourceIndices } from "../lib/timeline";
 import type { AssetRecord, NodeDataType, WorkflowGraph, WorkflowNode } from "../lib/types";
@@ -910,8 +911,9 @@ async function executeNode(
     });
     const source = configString(node, "referenceSource", "auto");
     const multi = source === "continuity";
+    const framePair = source === "firstLast";
     let referenceImage = multi || source === "none" ? undefined : connectedImage;
-    if (!multi && referenceChoice.assetId && referenceChoice.assetId !== connectedImage?.assetId) {
+    if (!multi && !framePair && referenceChoice.assetId && referenceChoice.assetId !== connectedImage?.assetId) {
       // Character/white-model references are optional. A deleted reference
       // must never block generation; fall back to the connected image (or no
       // image) instead of throwing.
@@ -928,6 +930,7 @@ async function executeNode(
     const count = Math.max(1, Math.min(4, configNumber(node, "count") || 1));
     const referenceImages: Array<{ url: string; localPath?: string }> = [];
     let direction = "";
+    let lastFrameImage: MediaValue | undefined;
     if (multi) {
       if (!isHappyWan(model) || providerRow.kind !== "custom") throw new Error("多图参考仅支持百炼 HappyWan");
       const plan = continuityPlan(node.data.config, characterContext.characters, characterContext.whiteModel, connectedImage?.assetId || connectedImage?.publicUrl);
@@ -949,6 +952,22 @@ async function executeNode(
         direction += `\n@Image${referenceImages.length}：${guide.description}`;
       }
       await emit(run.id, `已核对 ${referenceImages.length} 张参考图，画幅 ${configString(node, "aspectRatio")}`, "info", node.id);
+    } else if (framePair) {
+      if (!isHappyWan(model) || providerRow.kind !== "custom") {
+        throw new Error("首尾帧硬约束仅支持百炼 HappyWan");
+      }
+      if (!connectedImage) throw new Error("首尾帧硬约束需要连接静态首帧图片");
+      const expectedFirst = configString(node, "staticFirstFrameAssetId");
+      if (expectedFirst && connectedImage.assetId && expectedFirst !== connectedImage.assetId) {
+        throw new Error("静态首帧资产与图片输入连线不一致");
+      }
+      const lastFrameAssetId = configString(node, "staticLastFrameAssetId");
+      if (!lastFrameAssetId) throw new Error("首尾帧硬约束需要指定静态尾帧图片");
+      const lastFrameAsset = await readableAsset(lastFrameAssetId, run);
+      if (lastFrameAsset.kind !== "image") throw new Error("静态尾帧必须是图片资产");
+      lastFrameImage = toMedia(lastFrameAsset);
+      direction = `\n${framePairInstructions(node.data.config)}`;
+      await emit(run.id, "已核对静态首帧与尾帧控制图片", "info", node.id);
     }
     const cameraPreset = configString(node, "cameraPreset", "none");
     const cameraDescription = configString(node, "cameraDescription");
@@ -968,6 +987,8 @@ async function executeNode(
         negativePrompt: configString(node, "negativePrompt") || undefined,
         imageUrl: referenceImage?.publicUrl,
         imageLocalPath: referenceImage?.localPath,
+        lastFrameUrl: lastFrameImage?.publicUrl,
+        lastFrameLocalPath: lastFrameImage?.localPath,
         duration: configNumber(node, "duration"),
         aspectRatio: configString(node, "aspectRatio") || undefined,
         resolution: configString(node, "resolution") || undefined,
@@ -1095,6 +1116,7 @@ function serializeOutputs(outputs: Map<string, NodeValue>, graph: WorkflowGraph)
 // Catch missing references in later shots before the first paid request.
 async function checkContinuity(run: RunRow, nodes: WorkflowNode[], graph: WorkflowGraph, signal: AbortSignal) {
   const checked = new Set<string>();
+  const providerCache = new Map<string, Awaited<ReturnType<typeof getProvider>>>();
   for (const node of nodes) {
     signal.throwIfAborted();
     const config = node.data.config;
@@ -1104,7 +1126,58 @@ async function checkContinuity(run: RunRow, nodes: WorkflowNode[], graph: Workfl
         validateFinishing(settings, 86400, config.clips.length, true, configString(node,"transition","cut") !== "cut");
       }
     }
-    if (node.type !== "video" || config.referenceSource !== "continuity") continue;
+    if (node.type !== "video") continue;
+    if (config.referenceSource === "firstLast") {
+      if (!isHappyWan(configString(node, "model"))) throw new Error(nodeLabel(node) + " 需要 HappyWan 首尾帧控制");
+      const providerId = configString(node, "providerId");
+      if (!providerId) throw new Error(nodeLabel(node) + " 尚未选择百炼服务");
+      let provider = providerCache.get(providerId);
+      if (!provider) {
+        provider = await getProvider(providerId);
+        providerCache.set(providerId, provider);
+      }
+      const baseEndpoint = resolveGenerationEndpoint(provider.config, "video", configString(node, "model"));
+      const endpointOverride =
+        config.endpointOverride && typeof config.endpointOverride === "object" && !Array.isArray(config.endpointOverride)
+          ? (config.endpointOverride as Record<string, unknown>)
+          : {};
+      const endpointProtocol =
+        typeof endpointOverride.protocol === "string" ? endpointOverride.protocol : baseEndpoint.protocol;
+      const endpointCreateMethod =
+        typeof endpointOverride.createMethod === "string" ? endpointOverride.createMethod : baseEndpoint.createMethod;
+      const endpointCreateBody =
+        endpointOverride.createBody !== undefined ? endpointOverride.createBody : baseEndpoint.createBody;
+      if (provider.kind !== "custom" || endpointProtocol !== "aliyun-dashscope") {
+        throw new Error(nodeLabel(node) + " 需要百炼 DashScope HappyWan 服务");
+      }
+      if (endpointCreateMethod.toUpperCase() !== "POST" || endpointCreateBody || config.requestBodyOverride) {
+        throw new Error(nodeLabel(node) + " 首尾帧控制不支持自定义请求体或非 POST 创建请求");
+      }
+      const lastFrameAssetId = configString(node, "staticLastFrameAssetId");
+      if (!lastFrameAssetId) throw new Error(nodeLabel(node) + " 缺少静态尾帧图片");
+      const incoming = graph.edges.find(e => e.target === node.id && e.targetHandle === "image");
+      const imageNode = incoming && graph.nodes.find(n => n.id === incoming.source);
+      if (imageNode?.type !== "imageInput") throw new Error(nodeLabel(node) + " 需要连接静态首帧图片");
+      const connectedId = typeof imageNode.data.config.assetId === "string" ? imageNode.data.config.assetId : "";
+      const firstFrameAssetId = configString(node, "staticFirstFrameAssetId");
+      if (!connectedId || !firstFrameAssetId) throw new Error(nodeLabel(node) + " 缺少静态首帧图片资产");
+      if (firstFrameAssetId !== connectedId) {
+        throw new Error(nodeLabel(node) + " 的静态首帧资产与图片输入连线不一致");
+      }
+      for (const [assetId, label] of [
+        [connectedId, "首帧"],
+        [lastFrameAssetId, "尾帧"]
+      ] as const) {
+        if (!assetId || checked.has(assetId)) continue;
+        const asset = await readableAsset(assetId, run);
+        if (asset.kind !== "image" || !await stat(toMedia(asset).localPath).then(s => s.isFile()).catch(() => false)) {
+          throw new Error(nodeLabel(node) + " 缺少静态" + label + "图片文件");
+        }
+        checked.add(assetId);
+      }
+      continue;
+    }
+    if (config.referenceSource !== "continuity") continue;
     if (!isHappyWan(configString(node,"model"))) throw new Error(nodeLabel(node) + " 需要 HappyWan 多图模式");
     const context = await loadCharacterGenerationContext(run.created_by, {
       characterIds: config.characterIds, whiteModelId: config.whiteModelId

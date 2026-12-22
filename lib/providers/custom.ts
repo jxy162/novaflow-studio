@@ -91,10 +91,18 @@ function aliyunBody(request: GenerationRequest) {
   }
   const references = request.referenceImages || [];
   const happyWan = isHappyWan(request.model);
-  if (references.length && (!happyWan || request.imageUrl)) throw new Error("多图参考不能与首帧混用，且需要 HappyWan");
+  if (request.lastFrameUrl && (!happyWan || !request.imageUrl)) {
+    throw new Error("HappyWan 尾帧控制需要同时提供首帧和尾帧");
+  }
+  if (references.length && (!happyWan || request.imageUrl || request.lastFrameUrl)) {
+    throw new Error("多图参考不能与首尾帧控制混用，且需要 HappyWan");
+  }
   const media = references.length
     ? references.map(image => ({ type: "reference_image", url: image.url }))
-    : request.imageUrl ? [{ type: "first_frame", url: request.imageUrl }] : [];
+    : [
+        ...(request.imageUrl ? [{ type: "first_frame", url: request.imageUrl }] : []),
+        ...(request.lastFrameUrl ? [{ type: "last_frame", url: request.lastFrameUrl }] : [])
+      ];
   return {
     model: request.model,
     input: {
@@ -106,11 +114,15 @@ function aliyunBody(request: GenerationRequest) {
       resolution: String(request.resolution || "720p").toUpperCase(),
       duration: request.duration || 5,
       ...(typeof request.seed === "number" ? { seed: request.seed } : {}),
-      prompt_extend: extra.prompt_extend ?? true,
       watermark: extra.watermark ?? false,
       ...extra,
+      prompt_extend: references.length ? false : extra.prompt_extend ?? true,
       ...(happyWan && request.aspectRatio ? { ratio: request.aspectRatio } : {}),
-      ...(references.length ? { reference_task_type: "reference", prompt_extend: false } : {})
+      ...(references.length
+        ? { reference_task_type: "reference" }
+        : request.lastFrameUrl
+          ? { reference_task_type: "auto" }
+          : {})
     }
   };
 }
@@ -362,12 +374,27 @@ export async function generateCustom(
     apiKey,
     signal
   });
-  const resolvedRequest = { ...request, imageUrl: media?.url || request.imageUrl };
+  const lastFrame = request.lastFrameUrl || request.lastFrameLocalPath
+    ? await resolveMediaInput({
+        url: request.lastFrameUrl,
+        localPath: request.lastFrameLocalPath,
+        protocol: endpoint.protocol,
+        model: request.model,
+        config,
+        apiKey,
+        signal
+      })
+    : undefined;
+  const resolvedRequest = {
+    ...request,
+    imageUrl: media?.url || request.imageUrl,
+    lastFrameUrl: lastFrame?.url || request.lastFrameUrl
+  };
   const referenceHeaders: Record<string, string> = {};
   if (request.referenceImages?.length) {
-    if (!isHappyWan(request.model) || endpoint.protocol !== "aliyun-dashscope" || request.imageUrl ||
+    if (!isHappyWan(request.model) || endpoint.protocol !== "aliyun-dashscope" || request.imageUrl || request.lastFrameUrl ||
         request.requestBodyOverride || endpoint.createBody || endpoint.createMethod.toUpperCase() !== "POST") {
-      throw new Error("多图参考需要百炼 HappyWan 标准请求体，请移除首帧与请求体覆盖");
+      throw new Error("多图参考需要百炼 HappyWan 标准请求体，请移除首尾帧与请求体覆盖");
     }
     resolvedRequest.referenceImages = [];
     for (const image of request.referenceImages) {
@@ -378,12 +405,21 @@ export async function generateCustom(
       resolvedRequest.referenceImages.push({ url: input.url });
     }
   }
+  if (request.lastFrameUrl || request.lastFrameLocalPath) {
+    if (!isHappyWan(request.model) || endpoint.protocol !== "aliyun-dashscope" || !request.imageUrl ||
+        request.referenceImages?.length || request.requestBodyOverride || endpoint.createBody ||
+        endpoint.createMethod.toUpperCase() !== "POST") {
+      throw new Error("首尾帧控制需要百炼 HappyWan 标准请求体，且不能与多图参考或请求体覆盖混用");
+    }
+    if (!lastFrame) throw new Error("无法读取静态尾帧，已停止提交");
+  }
   const values: PlaceholderMap = {
     apiKey,
     model: resolvedRequest.model,
     prompt: resolvedRequest.prompt,
     negativePrompt: resolvedRequest.negativePrompt ?? "",
     imageUrl: resolvedRequest.imageUrl ?? "",
+    lastFrameUrl: resolvedRequest.lastFrameUrl ?? "",
     duration: request.duration ?? "",
     aspectRatio: request.aspectRatio ?? "",
     resolution: request.resolution ?? "",
@@ -398,6 +434,7 @@ export async function generateCustom(
   const headers = {
     ...buildHeaders(endpoint, apiKey, values, "create"),
     ...(media?.headers || {}),
+    ...(lastFrame?.headers || {}),
     ...referenceHeaders
   };
   const createTarget = appendQueryAuth(String(renderValue(endpoint.createUrl, values)), endpoint, apiKey);

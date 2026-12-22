@@ -157,4 +157,55 @@ describe("provider media input resolution", () => {
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("sends both local frame assets as first_frame and last_frame without real provider traffic", async () => {
+    const lastFramePath = join(dir, "last-frame.png");
+    await writeFile(lastFramePath, Buffer.from("89504e470d0a1a0a01", "hex"));
+    let captured: any;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      captured = JSON.parse(String(init?.body || "{}"));
+      return new Response(JSON.stringify({ output: { video_url: `${baseUrl}/result.mp4` } }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" }
+      });
+    }) as typeof fetch;
+    try {
+      const provider: ProviderRow = {
+        id: "test-happywan-frame-pair",
+        name: "Test HappyWan Frame Pair",
+        kind: "custom",
+        base_url: baseUrl,
+        secret_ciphertext: "",
+        config: {
+          protocol: "aliyun-dashscope",
+          apiBaseUrl: baseUrl,
+          createUrl: `${baseUrl}/create-frame-pair`,
+          resultUrlPaths: ["output.video_url"],
+          mediaInput: { mode: "auto", maxInlineMb: 20 }
+        }
+      };
+      const result = await generateCustom(provider, "test-key", {
+        kind: "video",
+        model: "happywan",
+        prompt: "沿着桥栏连续行走",
+        imageUrl: "http://127.0.0.1:3210/api/public/assets/first",
+        imageLocalPath: imagePath,
+        lastFrameUrl: "http://127.0.0.1:3210/api/public/assets/last",
+        lastFrameLocalPath: lastFramePath,
+        duration: 4,
+        aspectRatio: "16:9",
+        resolution: "720p"
+      });
+      expect(result.urls).toEqual([`${baseUrl}/result.mp4`]);
+      expect(captured.input.media).toEqual([
+        { type: "first_frame", url: "data:image/png;base64," + Buffer.from("89504e470d0a1a0a", "hex").toString("base64") },
+        { type: "last_frame", url: "data:image/png;base64," + Buffer.from("89504e470d0a1a0a01", "hex").toString("base64") }
+      ]);
+      expect(captured.input.media.every((media: { type: string }) => media.type !== "reference_image")).toBe(true);
+      expect(captured.parameters).toMatchObject({ ratio: "16:9", reference_task_type: "auto" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

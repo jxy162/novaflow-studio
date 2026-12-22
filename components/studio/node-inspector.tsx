@@ -286,6 +286,7 @@ export function NodeInspector({
           <>
             <CharacterFields
               config={config}
+              assets={assets}
               characters={characters}
               whiteModels={whiteModels}
               onChange={onChange}
@@ -483,21 +484,25 @@ function PortEditor({
 
 function CharacterFields({
   config,
+  assets,
   characters,
   whiteModels,
   onChange
 }: {
   config: Record<string, unknown>;
+  assets: StudioAsset[];
   characters: CharacterDto[];
   whiteModels: WhiteModelDto[];
   onChange: (patch: Record<string, unknown>) => void;
 }) {
+  const imageAssets = assets.filter((asset) => asset.kind === "image");
   const selectedIds = Array.isArray(config.characterIds)
     ? config.characterIds.filter((id): id is string => typeof id === "string")
     : [];
   const selectedSet = new Set(selectedIds);
   const whiteModelId = String(config.whiteModelId || "");
   const referenceSource = String(config.referenceSource || "auto");
+  const staticLastFrameAssetId = String(config.staticLastFrameAssetId || "");
   const whiteModel = whiteModels.find((model) => model.id === whiteModelId) || null;
 
   function toggleCharacter(character: CharacterDto) {
@@ -590,6 +595,7 @@ function CharacterFields({
           <div className="mb-1.5 text-[9.5px] text-[var(--subtle)]">参考图来源</div>
           <Select value={referenceSource} onChange={(event) => onChange({ referenceSource: event.target.value })} className="h-9 text-[11px]">
             <option value="continuity" disabled={!isHappyWan(String(config.model))}>HappyWan 多图 · 人物、场景与白模</option>
+            <option value="firstLast" disabled={!isHappyWan(String(config.model))}>HappyWan 首尾帧 · 关键帧约束</option>
             <option value="auto">自动：连线图片 → 白模参考图 → 人物主参考图</option>
             <option value="connected">仅用连线进来的图片（保留原有首帧/图生视频行为）</option>
             <option value="whiteModel">用白模参考图</option>
@@ -597,8 +603,37 @@ function CharacterFields({
             <option value="none">不发送参考图，仅注入人物/白模提示词</option>
           </Select>
           <p className="mt-1.5 text-[9px] leading-4 text-[var(--subtle)]">
-            {referenceSource === "continuity" ? "按用途编号发送图片。连线图用于衔接上镜，人物图用于定妆，白模图用于构图。图片只能引导生成，不能保证完全一致。" : "单图模式按所选来源发送首帧，自动模式优先使用连线图片。"}
+            {referenceSource === "continuity"
+              ? "按用途编号发送图片。连线图用于衔接上镜，人物图用于定妆，白模图用于构图。图片只能引导生成，不能保证完全一致。"
+              : referenceSource === "firstLast"
+                ? "连线图作为 first_frame，所选图片作为 last_frame。此模式与场景、人物 reference_image 不可混用；人物与场景按文字设定注入。"
+                : "单图模式按所选来源发送首帧，自动模式优先使用连线图片。"}
           </p>
+          {referenceSource === "firstLast" && <div className="mt-3 space-y-2">
+            <p className="text-[9px] leading-4 text-[var(--subtle)]">
+              首帧来自当前视频节点的图片输入连线。请选择本镜静态分镜的尾帧；生成前会检查两张图都能读取。
+            </p>
+            <Field label="静态尾帧">
+              <Select
+                value={staticLastFrameAssetId}
+                onChange={(event) => onChange({ staticLastFrameAssetId: event.target.value })}
+                className="h-9 text-[10px]"
+              >
+                <option value="">选择尾帧图片</option>
+                {imageAssets.map((asset) => (
+                  <option key={asset.id} value={asset.id}>{asset.name}</option>
+                ))}
+              </Select>
+            </Field>
+            {!staticLastFrameAssetId ? (
+              <p className="text-[9px] text-amber-300">未选择尾帧时，工作流会在提交任何模型任务前停止。</p>
+            ) : null}
+            {([["sceneDirection", "固定场景与画风"], ["matchIn", "承接上镜"], ["matchOut", "衔接下镜"]] as const).map(([key, label]) =>
+              <Field key={key} label={label}>
+                <Textarea rows={2} value={String(config[key] || "")} onChange={(event) => onChange({ [key]: event.target.value })} />
+              </Field>
+            )}
+          </div>}
           {referenceSource === "continuity" && <div className="mt-3 space-y-2">
             <label className="flex items-center gap-2 text-xs">
               <input type="checkbox" checked={config.strictReferences !== false} onChange={e => onChange({strictReferences:e.target.checked})} />

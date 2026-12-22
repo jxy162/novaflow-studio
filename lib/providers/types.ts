@@ -7,6 +7,8 @@ export type GenerationRequest = {
   negativePrompt?: string;
   imageUrl?: string;
   imageLocalPath?: string;
+  lastFrameUrl?: string;
+  lastFrameLocalPath?: string;
   referenceImages?: Array<{ url: string; localPath?: string }>;
   duration?: number;
   aspectRatio?: string;
