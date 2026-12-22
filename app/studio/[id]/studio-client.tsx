@@ -48,7 +48,7 @@ import {
 import { toast } from "sonner";
 import { Logo } from "@/components/layout/logo";
 import { Button } from "@/components/ui/button";
-import { GraphSchema, NODE_DEFINITIONS, executionPlan, getNodePorts } from "@/lib/workflow";
+import { GraphSchema, NODE_DEFINITIONS, executionPlan, generationSummary, getNodePorts } from "@/lib/workflow";
 import { NODE_DEFAULT_CONFIG } from "@/lib/node-defaults";
 import { modelSupportsImage, modelSupportsVideo, type NodeExtraPorts, type ProviderPublic, type WorkflowEdge, type WorkflowGraph, type WorkflowNode, type WorkflowNodeType } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -304,6 +304,10 @@ function StudioEditor({
     [nodes, selectedNodeId]
   );
   const running = activeRun?.status === "queued" || activeRun?.status === "running";
+  const cost = useMemo(() => generationSummary({
+    nodes: nodes.map(({id, data, position}) => ({id, position, type:data.nodeType, data:{label:data.label, config:data.config}})),
+    edges: edges.map(({id, source, target}) => ({id, source, target}))
+  }), [nodes, edges]);
   const timelineSignature = useMemo(() => timelineDependencySignature(nodes, assets), [nodes, assets]);
   const timelineClipsByNode = useMemo(
     () => buildTimelineClipsByNode(nodes, edges, assets),
@@ -1059,7 +1063,7 @@ function StudioEditor({
   }
 
   async function startRun() {
-    if (startingRun || !canEdit) return;
+    if (startingRun || running || !canEdit) return;
     if (!nodes.some((node) => node.data.nodeType === "output")) {
       toast.error("工作流至少需要一个输出节点");
       return;
@@ -1251,9 +1255,10 @@ function StudioEditor({
             <Terminal className="size-3.5" /> 日志
           </Button>
         ) : null}
-        <Button size="sm" className="min-w-[92px]" onClick={() => void startRun()} disabled={startingRun || running}>
+        <Button size="sm" className="min-w-[92px]" onClick={() => void startRun()} disabled={startingRun || running}
+          title={`视频生成 ${cost.videoNodes} 个节点，设置时长合计 ${cost.videoSeconds} 秒，图片生成 ${cost.imageNodes} 个节点。实际计费以服务商为准。`}>
           {startingRun || running ? <LoaderCircle className="size-3.5 animate-spin" /> : <Play className="size-3.5 fill-current" />}
-          {running ? `${activeRun?.progress || 0}%` : startingRun ? "启动中" : "运行"}
+          {running ? `${activeRun?.progress || 0}%` : startingRun ? "启动中" : cost.generationNodes ? `运行 · ${cost.generationNodes} 个生成节点` : "运行 · 无生成"}
         </Button>
       </header>
 

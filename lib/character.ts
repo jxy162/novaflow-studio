@@ -328,11 +328,15 @@ export function buildCharacterPromptBlock(input: {
   if (whiteModel) {
     const layout = whiteModel.layout;
     const placements = layout.placements.filter(Boolean);
-    if (placements.length || whiteModel.description || whiteModel.prompt) {
+    if (placements.length || layout.props.length || whiteModel.description || whiteModel.prompt) {
       lines.push("", `【白模站位与空间关系（白模设计「${whiteModel.name}」）】`);
       if (whiteModel.description) lines.push(`- 场景/构图：${whiteModel.description}`);
       if (whiteModel.prompt) lines.push(`- 白模风格提示：${whiteModel.prompt}`);
       lines.push(`- ${describeCamera(layout)}`);
+      if (layout.props.length) {
+        lines.push("- 道具位置（舞台左上为原点，向右、向机位为正）："+layout.props.map(p =>
+          `${p.label} (${Math.round(p.x)}%, ${Math.round(p.y)}%)`).join("、"));
+      }
       if (placements.length) {
         lines.push("- 人物站位（俯视摆位，画面下方为靠近机位的前景）：");
         for (const placement of placements) lines.push(`  - ${describePlacement(placement, layout)}`);

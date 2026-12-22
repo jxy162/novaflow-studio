@@ -665,7 +665,8 @@ export function buildAgentSystemPrompt(input: AgentSystemPromptInput): string {
     JSON.stringify({ characters: characterCatalog, whiteModels: whiteModelCatalog }, null, 2),
     "```",
     "- 当方案涉及人物出镜、人物识别一致性或人物关系时，在对应 `video` 节点的 config 中设置 `characterIds`（字符串数组，只能使用上面列出的 character ID）与 `whiteModelId`（只能使用上面列出的 white model ID）。",
-    "- `video` 节点还支持 `referenceSource`：`auto`（已连线图片优先 → 白模参考图 → 人物主参考图）、`connected`、`whiteModel`、`character`、`none`（仅提示词，不发参考图）。不确定时保留 `auto`。",
+    "- video 节点 referenceSource 可选 auto、connected、whiteModel、character、none。百炼 HappyWan 人物定妆和场景连贯使用 continuity，绑定 characterIds、whiteModelId、sceneReferenceId，sceneDirection 写固定条件，matchIn、matchOut 写动作接点。strictReferences、blockingGuide 默认开启。缺图请先提示，不能编造资产 ID。",
+    "- 用户要重剪时优先用 videoInput 复用已有素材，只补缺镜。edit 可设 fit=blur，transition=cut；finishing 内 dissolves 的 clip 从第 2 段开始，seconds 为定时叠化时长。titles 和 captions 按成片秒数 start、end 和 text 设置。recalls 每项用 start、end 和 parts 数组，from、to 为原声音轨秒数，at 为替换区间内偏移。",
     "- Worker 会自动把人物的外貌/服装/性格、人物关系和白模站位/相对位置追加到视频生成 prompt；不要在 prompt 中重复堆砌完整人物设定，也不要编造 characterId / whiteModelId / assetId。",
     "- 若人物或白模列表为空，则不要设置这些字段，按普通视频节点生成；仍可建议用户先创建人物定义与白模设计。",
     "- 仅当方案需要参考图时，才建议在节点里引用已有图片素材；人物参考图由上述 ID 自动解析，不需要手动复制 assetId。"

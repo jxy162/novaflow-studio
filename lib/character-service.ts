@@ -505,7 +505,7 @@ export async function loadCharacterGenerationContext(
   const rawIds = Array.isArray(input.characterIds) ? input.characterIds : [];
   const characterIds = Array.from(
     new Set(rawIds.filter((id): id is string => typeof id === "string" && UUID_RE.test(id)))
-  ).slice(0, 8);
+  ).slice(0, 24);
   const whiteModelId =
     typeof input.whiteModelId === "string" && UUID_RE.test(input.whiteModelId) ? input.whiteModelId : null;
   if (!owner) return { characters: [], whiteModel: null, promptBlock: "" };
@@ -520,7 +520,7 @@ export async function loadCharacterGenerationContext(
   }
   const allIds = new Set(characterIds);
   for (const placement of whiteModel?.layout.placements || []) allIds.add(placement.characterId);
-  const ids = Array.from(allIds).slice(0, 16);
+  const ids = Array.from(allIds).filter(id => UUID_RE.test(id)).slice(0, 44);
   let characters: CharacterDto[] = [];
   if (ids.length) {
     const result = await query<CharacterRow>(

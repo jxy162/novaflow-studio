@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { SessionUser } from "@/lib/auth";
-import { GraphSchema } from "@/lib/workflow";
+import { GraphSchema, generationSummary } from "@/lib/workflow";
 import type { WorkflowGraph, WorkflowNodeType } from "@/lib/types";
 import { NODE_TYPES } from "@/lib/types";
 import { withStorageMutationAccess } from "@/lib/storage-lock";
@@ -187,7 +187,7 @@ export const AGENT_TOOLS: AgentToolDefinition[] = [
         const data = { valid: false, issues };
         return { text: jsonText(data), data };
       }
-      const data = { valid: true, summary: describeWorkflowGraph(parsed.data as WorkflowGraph) };
+      const data = { valid: true, generation: generationSummary(parsed.data), summary: describeWorkflowGraph(parsed.data as WorkflowGraph) };
       return { text: jsonText(data), data };
     }
   },

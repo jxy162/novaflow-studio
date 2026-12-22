@@ -610,6 +610,15 @@ export function executionPlan(graph: WorkflowGraph): WorkflowNode[] {
   return ordered;
 }
 
+/** Counts reachable generation nodes, not the provider's billable units. */
+export function generationSummary(graph: WorkflowGraph) {
+  const plan = executionPlan(graph);
+  const videos = plan.filter(n => n.type === "video");
+  const imageNodes = plan.filter(n => n.type === "imageGen").length;
+  const videoSeconds = videos.reduce((sum, n) => sum + Math.max(0, Number(n.data.config.duration) || 0), 0);
+  return { videoNodes: videos.length, imageNodes, videoSeconds, generationNodes: videos.length + imageNodes };
+}
+
 export function incomingFor(graph: WorkflowGraph, nodeId: string, handle: string) {
   const ids = graph.edges
     .filter((edge) => edge.target === nodeId && edge.targetHandle === handle)

@@ -1,5 +1,7 @@
 "use client";
 
+import { FinishingFields } from "./finishing-fields";
+
 import {
   ArrowLeft,
   Check,
@@ -1966,11 +1968,13 @@ function WorkbenchEditor({
                       onChange={(event) => patchConfig({ fit: event.target.value })}
                     >
                       <option value="contain">完整显示 + 补边</option>
+                      <option value="blur">完整显示 + 柔化背景</option>
                       <option value="cover">铺满 + 裁切</option>
                       <option value="stretch">拉伸铺满</option>
                     </Select>
                   </PanelField>
                 </div>
+                <FinishingFields config={config} onChange={patchConfig} disabled={!canEdit} />
                 <PanelField label="画布背景色" hint={String(config.background || "#000000")}>
                   <div className="flex items-center gap-2">
                     <input

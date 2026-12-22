@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { isHappyWan } from "@/lib/continuity";
+import { blockingGuide } from "@/lib/blocking";
+import { FinishingFields } from "./finishing-fields";
 import Link from "next/link";
 import {
   AudioLines,
@@ -551,7 +554,9 @@ function CharacterFields({
                         : "border-white/[0.08] bg-white/[0.025] text-[var(--muted)] hover:border-white/[0.16] hover:text-white"
                     )}
                   >
-                    <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: character.color || "#c6ff4a" }} />
+                    {character.coverThumbnailUrl || character.coverUrl ? (
+                      <img src={character.coverThumbnailUrl || character.coverUrl || ""} alt={character.name} className="size-8 rounded-md object-cover" />
+                    ) : <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: character.color || "#c6ff4a" }} />}
                     <span className="truncate">{character.name}</span>
                     {active ? <span className="text-[8px] opacity-70">✓</span> : null}
                   </button>
@@ -581,8 +586,10 @@ function CharacterFields({
           ) : null}
         </div>
         <div>
-          <div className="mb-1.5 text-[9.5px] text-[var(--subtle)]">参考图来源（模型仅接收一张参考图时）</div>
+          {whiteModel?.coverUrl && <img className="mb-2 aspect-video w-full rounded-lg object-contain" src={whiteModel.coverUrl} alt="白模构图参考" />}
+          <div className="mb-1.5 text-[9.5px] text-[var(--subtle)]">参考图来源</div>
           <Select value={referenceSource} onChange={(event) => onChange({ referenceSource: event.target.value })} className="h-9 text-[11px]">
+            <option value="continuity" disabled={!isHappyWan(String(config.model))}>HappyWan 多图 · 人物、场景与白模</option>
             <option value="auto">自动：连线图片 → 白模参考图 → 人物主参考图</option>
             <option value="connected">仅用连线进来的图片（保留原有首帧/图生视频行为）</option>
             <option value="whiteModel">用白模参考图</option>
@@ -590,8 +597,33 @@ function CharacterFields({
             <option value="none">不发送参考图，仅注入人物/白模提示词</option>
           </Select>
           <p className="mt-1.5 text-[9px] leading-4 text-[var(--subtle)]">
-            不同模型对单张图片的解释不同（首帧或参考图）。人物设定、关系和白模站位永远写入 prompt；参考图仅按此处策略选择。若已连线图片，自动策略会优先保留它。
+            {referenceSource === "continuity" ? "按用途编号发送图片。连线图用于衔接上镜，人物图用于定妆，白模图用于构图。图片只能引导生成，不能保证完全一致。" : "单图模式按所选来源发送首帧，自动模式优先使用连线图片。"}
           </p>
+          {referenceSource === "continuity" && <div className="mt-3 space-y-2">
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={config.strictReferences !== false} onChange={e => onChange({strictReferences:e.target.checked})} />
+              人物或白模缺图时停止提交
+            </label>
+            {whiteModel && <>
+              <label className="flex items-center gap-2 text-xs">
+                <input type="checkbox" checked={config.blockingGuide !== false} onChange={e => onChange({blockingGuide:e.target.checked})} />
+                同步发送白模俯视图
+              </label>
+              {config.blockingGuide !== false && <figure>
+                <img className="w-full rounded-lg" alt="白模俯视图" src={"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(blockingGuide(whiteModel.layout).svg)} />
+                <figcaption className="mt-1 text-[10px] text-[var(--subtle)]">{blockingGuide(whiteModel.layout).description}</figcaption>
+              </figure>}
+            </>}
+            <Field label="同场景参考">
+              <Select value={String(config.sceneReferenceId || "")} onChange={e=>onChange({sceneReferenceId:e.target.value})}>
+                <option value="">不另加场景图</option>
+                {whiteModels.filter(m=>m.coverAssetId).map(m=><option key={m.id} value={m.coverAssetId!}>{m.name}</option>)}
+              </Select>
+            </Field>
+            {([["sceneDirection","固定场景与画风"],["matchIn","承接上镜"],["matchOut","衔接下镜"]] as const).map(([key,label])=>
+              <Field key={key} label={label}><Textarea rows={2} value={String(config[key] || "")} onChange={e=>onChange({[key]:e.target.value})}/></Field>
+            )}
+          </div>}
         </div>
       </div>
     </div>
@@ -1088,6 +1120,7 @@ function TimelineFields({
         <Field label="适配方式">
           <Select value={String(config.fit || "contain")} onChange={(event) => onChange({ fit: event.target.value })}>
             <option value="contain">完整显示 + 补边</option>
+            <option value="blur">完整显示 + 柔化背景</option>
             <option value="cover">铺满 + 裁切</option>
             <option value="stretch">拉伸铺满</option>
           </Select>
@@ -1098,7 +1131,8 @@ function TimelineFields({
       </Field>
 
       <div className="rounded-xl border border-white/[0.06] bg-white/[0.018] p-3">
-        <div className="mb-3 text-[10px] font-medium text-[var(--muted-strong)]">转场</div>
+        <FinishingFields config={config} onChange={onChange} />
+        <div className="my-3 text-[10px] font-medium text-[var(--muted-strong)]">转场</div>
         <div className="grid grid-cols-2 gap-3">
           <Field label="转场类型">
             <Select value={String(config.transition || "cut")} onChange={(event) => onChange({ transition: event.target.value })}>

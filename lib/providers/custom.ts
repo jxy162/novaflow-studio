@@ -4,6 +4,7 @@ import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 import { resolveGenerationEndpoint, type ResolvedEndpoint } from "./config";
 import { resolveMediaInput } from "./media-upload";
+import { isHappyWan } from "../continuity";
 
 type PlaceholderMap = Record<string, unknown>;
 
@@ -88,14 +89,18 @@ function aliyunBody(request: GenerationRequest) {
       }
     };
   }
+  const references = request.referenceImages || [];
+  const happyWan = isHappyWan(request.model);
+  if (references.length && (!happyWan || request.imageUrl)) throw new Error("多图参考不能与首帧混用，且需要 HappyWan");
+  const media = references.length
+    ? references.map(image => ({ type: "reference_image", url: image.url }))
+    : request.imageUrl ? [{ type: "first_frame", url: request.imageUrl }] : [];
   return {
     model: request.model,
     input: {
       prompt: request.prompt,
       ...(request.negativePrompt ? { negative_prompt: request.negativePrompt } : {}),
-      ...(request.imageUrl
-        ? { media: [{ type: "first_frame", url: request.imageUrl }] }
-        : {})
+      ...(media.length ? { media } : {})
     },
     parameters: {
       resolution: String(request.resolution || "720p").toUpperCase(),
@@ -103,7 +108,9 @@ function aliyunBody(request: GenerationRequest) {
       ...(typeof request.seed === "number" ? { seed: request.seed } : {}),
       prompt_extend: extra.prompt_extend ?? true,
       watermark: extra.watermark ?? false,
-      ...extra
+      ...extra,
+      ...(happyWan && request.aspectRatio ? { ratio: request.aspectRatio } : {}),
+      ...(references.length ? { reference_task_type: "reference", prompt_extend: false } : {})
     }
   };
 }
@@ -355,7 +362,22 @@ export async function generateCustom(
     apiKey,
     signal
   });
-  const resolvedRequest = media ? { ...request, imageUrl: media.url } : request;
+  const resolvedRequest = { ...request, imageUrl: media?.url || request.imageUrl };
+  const referenceHeaders: Record<string, string> = {};
+  if (request.referenceImages?.length) {
+    if (!isHappyWan(request.model) || endpoint.protocol !== "aliyun-dashscope" || request.imageUrl ||
+        request.requestBodyOverride || endpoint.createBody || endpoint.createMethod.toUpperCase() !== "POST") {
+      throw new Error("多图参考需要百炼 HappyWan 标准请求体，请移除首帧与请求体覆盖");
+    }
+    resolvedRequest.referenceImages = [];
+    for (const image of request.referenceImages) {
+      signal?.throwIfAborted();
+      const input = await resolveMediaInput({ ...image, protocol: endpoint.protocol, model: request.model, config, apiKey, signal });
+      if (!input) throw new Error("无法读取参考图片，已停止提交");
+      Object.assign(referenceHeaders, input.headers);
+      resolvedRequest.referenceImages.push({ url: input.url });
+    }
+  }
   const values: PlaceholderMap = {
     apiKey,
     model: resolvedRequest.model,
@@ -375,7 +397,8 @@ export async function generateCustom(
 
   const headers = {
     ...buildHeaders(endpoint, apiKey, values, "create"),
-    ...(media?.headers || {})
+    ...(media?.headers || {}),
+    ...referenceHeaders
   };
   const createTarget = appendQueryAuth(String(renderValue(endpoint.createUrl, values)), endpoint, apiKey);
   const createMethod = String(endpoint.createMethod || "POST").toUpperCase();

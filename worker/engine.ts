@@ -1,11 +1,15 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, stat, unlink } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { FinishingSchema, joinFixedTimeline, replaceAudio, subtitleText, titleTrack, validateFinishing } from "../lib/finishing";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { createAsset, getAsset } from "../lib/assets";
 import { chooseReferenceAsset } from "../lib/character";
+import { continuityPlan, isHappyWan } from "../lib/continuity";
+import { blockingGuide } from "../lib/blocking";
 import { loadCharacterGenerationContext } from "../lib/character-service";
 import { downloadProviderMedia } from "../lib/providers/download";
 import {
@@ -424,8 +428,9 @@ async function renderTimeline(
     clipStarts[index] = clipStarts[index - 1] + clipData[index - 1].duration - overlap;
   }
   const outputDuration = clipStarts[clipData.length - 1] + clipData[clipData.length - 1].duration;
-  const args: string[] = ["-y"];
-  for (const clip of clipData) args.push("-i", clip.video.localPath);
+  const plan = validateFinishing(node.data.config.finishing, outputDuration, clipData.length, audioMode !== "none" || Boolean(music), useTransitions);
+  const args: string[] = ["-y", "-filter_complex_threads", "4"];
+  for (const clip of clipData) args.push("-threads", "2", "-i", clip.video.localPath);
   let musicIndex = -1;
   if (music) {
     musicIndex = clipData.length;
@@ -436,6 +441,7 @@ async function renderTimeline(
   const filters: string[] = [];
   for (let index = 0; index < clipData.length; index += 1) {
     const clip = clipData[index];
+    const blur = fit === "blur" && clip.probe.width && clip.probe.height && clip.probe.width * height !== clip.probe.height * width;
     const fitFilter =
       fit === "cover"
         ? `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height}`
@@ -446,12 +452,23 @@ async function renderTimeline(
     const fadeFilters: string[] = [];
     const clipFade = configNumber(node, "clipFade");
     if (clipFade && index === 0) fadeFilters.push(`fade=t=in:st=0:d=${clipFade}`);
-    filters.push(
-      `[${index}:v]trim=start=${clip.trimStart.toFixed(3)}:end=${clip.trimEnd.toFixed(3)},${speedFilter},${fitFilter},setsar=1,fps=${fps},format=yuv420p${fadeFilters.map((item) => `,${item}`).join("")}[v${index}]`
-    );
+    const trimmed = `[${index}:v]trim=start=${clip.trimStart.toFixed(3)}:end=${clip.trimEnd.toFixed(3)},${speedFilter}`;
+    const tail = `setsar=1,fps=${fps},format=yuv420p${fadeFilters.map(item => "," + item).join("")}[v${index}]`;
+    if (blur) {
+      filters.push(
+        `${trimmed},split=2[front${index}][back${index}]`,
+        `[back${index}]scale=320:180,gblur=sigma=8,eq=brightness=-0.07,scale=${width}:${height},setsar=1[bg${index}]`,
+        `[front${index}]scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,setsar=1[fg${index}]`,
+        `[bg${index}][fg${index}]overlay=(W-w)/2:(H-h)/2,${tail}`
+      );
+    } else {
+      filters.push(`${trimmed},${fitFilter},${tail}`);
+    }
   }
 
-  if (useTransitions) {
+  if (plan.dissolves.length) {
+    joinFixedTimeline(filters, clipData.map(c => c.duration), fps, plan);
+  } else if (useTransitions) {
     let current = "v0";
     let offset = clipData[0].duration;
     for (let index = 1; index < clipData.length; index += 1) {
@@ -480,10 +497,12 @@ async function renderTimeline(
       const audioSourceCount = audioMode === "first" ? 1 : clipData.length;
       for (let index = 0; index < audioSourceCount; index += 1) {
         const clip = clipData[index];
+        const fade = Math.min(plan.audioFadeMs / 1000, clip.duration / 3);
+        const smooth = fade ? `,afade=t=in:d=${fade},afade=t=out:st=${clip.duration-fade}:d=${fade}` : "";
         if (clip.probe.hasAudio && !clip.muted) {
           const tempo = atempoFilter(clip.speed);
           audioFilters.push(
-            `[${index}:a]atrim=start=${clip.trimStart.toFixed(3)}:end=${clip.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo ? `,${tempo}` : ""},volume=${clip.volume},aresample=${sampleRate},aformat=sample_fmts=fltp:channel_layouts=${channels === 1 ? "mono" : "stereo"}[a${index}]`
+            `[${index}:a]atrim=start=${clip.trimStart.toFixed(3)}:end=${clip.trimEnd.toFixed(3)},asetpts=PTS-STARTPTS${tempo ? `,${tempo}` : ""},volume=${clip.volume},aresample=${sampleRate},aformat=sample_fmts=fltp:channel_layouts=${channels === 1 ? "mono" : "stereo"}${smooth}[a${index}]`
           );
         } else {
           audioFilters.push(
@@ -557,16 +576,25 @@ async function renderTimeline(
     audioLabel = "aout";
   }
   filters.push(...audioFilters);
+  if (plan.recalls.length) {
+    replaceAudio(filters, plan, outputDuration);
+    audioLabel = "quoted";
+  }
+  const grade: string[] = [];
+  if (plan.tone === "paper") grade.push("eq=contrast=0.97:saturation=0.91", "colorbalance=rs=-0.018:bs=0.018:rh=0.024:bh=-0.018");
+  if (plan.titles.length) grade.push("ass=titles.ass");
+  if (grade.length) filters.push(`[vout]${grade.join(",")}[finished]`);
+  const captionIndex = clipData.length + (musicIndex >= 0 ? 1 : 0);
+  if (plan.captions.length) args.push("-i", "captions.srt");
 
   const relativePath = `videos/${randomUUID()}.mp4`;
   const settings = await storage();
   await mkdir(resolve(settings.generatedDir, "videos"), { recursive: true });
   const output = safeStoragePath(relativePath, settings.generatedDir);
   args.push(
-    "-filter_complex",
-    filters.join(";"),
-    "-map",
-    "[vout]",
+    "-filter_complex_script", "edit.ffgraph",
+    "-map", grade.length ? "[finished]" : "[vout]",
+    ...(plan.captions.length ? ["-map", `${captionIndex}:s:0`, "-c:s", "mov_text", "-metadata:s:s:0", "language=zho", "-disposition:s:0", "0"] : []),
     ...(audioLabel ? ["-map", `[${audioLabel}]`] : []),
     "-c:v",
     videoCodec,
@@ -580,12 +608,22 @@ async function renderTimeline(
     ...(faststart ? ["-movflags", "+faststart"] : []),
     output
   );
+  // Long timelines exceed Windows' command-line limit. Only generated filenames enter the filter graph.
+  const work = await mkdtemp(resolve(tmpdir(), "novaflow-edit-"));
   try {
-    await execFileAsync(ffmpegBinary(), args, { timeout: 60 * 60_000, maxBuffer: 8 * 1024 * 1024 });
+    await writeFile(resolve(work, "edit.ffgraph"), filters.join(";"));
+    if (plan.titles.length) {
+      const font = process.platform === "win32" ? "KaiTi" : process.platform === "darwin" ? "Kaiti SC" : "Noto Serif CJK SC";
+      await writeFile(resolve(work, "titles.ass"), titleTrack(plan.titles, font));
+    }
+    if (plan.captions.length) await writeFile(resolve(work, "captions.srt"), subtitleText(plan.captions));
+    await execFileAsync(ffmpegBinary(), args, { cwd: work, windowsHide: true, timeout: 60 * 60_000, maxBuffer: 8 * 1024 * 1024 });
   } catch (error) {
     await unlink(output).catch(() => undefined);
     const message = error instanceof Error ? error.message : String(error);
-    throw new Error(`ffmpeg ${mode === "stitch" ? "拼接" : "剪辑"}失败：${message.slice(0, 1600)}`);
+    throw new Error(`ffmpeg ${mode === "stitch" ? "拼接" : "剪辑"}失败：${message.slice(-1600)}`);
+  } finally {
+    await rm(work, { recursive: true, force: true, maxRetries: 3 });
   }
 
   return createLocalAsset(run, node, relativePath, `${safeFilename(nodeLabel(node))}.mp4`, "video", {
@@ -870,8 +908,10 @@ async function executeNode(
       characters: characterContext.characters,
       whiteModel: characterContext.whiteModel
     });
-    let referenceImage = connectedImage;
-    if (referenceChoice.assetId && referenceChoice.assetId !== connectedImage?.assetId) {
+    const source = configString(node, "referenceSource", "auto");
+    const multi = source === "continuity";
+    let referenceImage = multi || source === "none" ? undefined : connectedImage;
+    if (!multi && referenceChoice.assetId && referenceChoice.assetId !== connectedImage?.assetId) {
       // Character/white-model references are optional. A deleted reference
       // must never block generation; fall back to the connected image (or no
       // image) instead of throwing.
@@ -886,6 +926,30 @@ async function executeNode(
     const extra = node.data.config.extra;
     const providerRow = await getProvider(providerId);
     const count = Math.max(1, Math.min(4, configNumber(node, "count") || 1));
+    const referenceImages: Array<{ url: string; localPath?: string }> = [];
+    let direction = "";
+    if (multi) {
+      if (!isHappyWan(model) || providerRow.kind !== "custom") throw new Error("多图参考仅支持百炼 HappyWan");
+      const plan = continuityPlan(node.data.config, characterContext.characters, characterContext.whiteModel, connectedImage?.assetId || connectedImage?.publicUrl);
+      if (plan.missing.length && configBoolean(node, "strictReferences", true)) {
+        throw new Error("缺少图片，已暂停提交：" + plan.missing.join("、"));
+      }
+      if (!plan.images.length) throw new Error("多图参考模式至少需要一张图片");
+      for (const { assetId } of plan.images) {
+        const image = connectedImage && assetId === (connectedImage.assetId || connectedImage.publicUrl)
+          ? connectedImage : toMedia(await readableAsset(assetId, run));
+        if (image.kind !== "image") throw new Error("参考素材必须是图片");
+        referenceImages.push({ url: image.publicUrl, localPath: image.localPath });
+      }
+      direction = "\n" + plan.instructions;
+      if (characterContext.whiteModel && configBoolean(node, "blockingGuide", true)) {
+        const guide = blockingGuide(characterContext.whiteModel.layout);
+        const png = await sharp(Buffer.from(guide.svg)).png().toBuffer();
+        referenceImages.push({url:"data:image/png;base64," + png.toString("base64")});
+        direction += `\n@Image${referenceImages.length}：${guide.description}`;
+      }
+      await emit(run.id, `已核对 ${referenceImages.length} 张参考图，画幅 ${configString(node, "aspectRatio")}`, "info", node.id);
+    }
     const cameraPreset = configString(node, "cameraPreset", "none");
     const cameraDescription = configString(node, "cameraDescription");
     const cameraSuffix =
@@ -899,7 +963,8 @@ async function executeNode(
       providerRow,
       {
         model,
-        prompt: `${renderedPrompt}${cameraSuffix}${characterSuffix}`,
+        prompt: `${renderedPrompt}${cameraSuffix}${characterSuffix}${direction}`,
+        referenceImages: multi ? referenceImages : undefined,
         negativePrompt: configString(node, "negativePrompt") || undefined,
         imageUrl: referenceImage?.publicUrl,
         imageLocalPath: referenceImage?.localPath,
@@ -1027,6 +1092,41 @@ function serializeOutputs(outputs: Map<string, NodeValue>, graph: WorkflowGraph)
   });
 }
 
+// Catch missing references in later shots before the first paid request.
+async function checkContinuity(run: RunRow, nodes: WorkflowNode[], graph: WorkflowGraph, signal: AbortSignal) {
+  const checked = new Set<string>();
+  for (const node of nodes) {
+    signal.throwIfAborted();
+    const config = node.data.config;
+    if (node.type === "edit" && config.finishing) {
+      const settings = FinishingSchema.parse(config.finishing);
+      if (Array.isArray(config.clips) && config.clips.length) {
+        validateFinishing(settings, 86400, config.clips.length, true, configString(node,"transition","cut") !== "cut");
+      }
+    }
+    if (node.type !== "video" || config.referenceSource !== "continuity") continue;
+    if (!isHappyWan(configString(node,"model"))) throw new Error(nodeLabel(node) + " 需要 HappyWan 多图模式");
+    const context = await loadCharacterGenerationContext(run.created_by, {
+      characterIds: config.characterIds, whiteModelId: config.whiteModelId
+    });
+    const incoming = graph.edges.find(e => e.target === node.id && e.targetHandle === "image");
+    const source = incoming && graph.nodes.find(n => n.id === incoming.source);
+    const connected = source?.type === "imageInput" ? configString(source,"assetId") : undefined;
+    const refs = continuityPlan(config, context.characters, context.whiteModel, connected);
+    if (!refs.images.length && !source) throw new Error(nodeLabel(node) + " 至少需要一张参考图");
+    if (refs.missing.length && configBoolean(node, "strictReferences", true)) {
+      throw new Error(nodeLabel(node) + " 缺少参考图：" + refs.missing.join("、"));
+    }
+    for (const {assetId, label} of refs.images) {
+      if (checked.has(assetId)) continue;
+      const asset = await readableAsset(assetId, run);
+      if (asset.kind !== "image" || !await stat(toMedia(asset).localPath).then(s => s.isFile()).catch(() => false))
+        throw new Error(nodeLabel(node) + " 缺少图片文件：" + label);
+      checked.add(assetId);
+    }
+  }
+}
+
 export async function executeRun(run: RunRow) {
   const { query } = await import("../lib/db");
   activeStorage = await ensureConfiguredStorage(true);
@@ -1051,6 +1151,7 @@ export async function executeRun(run: RunRow) {
   cancelWatcher.unref?.();
   await emit(run.id, `开始执行「${run.workflow_name}」，共 ${plan.length} 个节点`);
   try {
+    await checkContinuity(run, plan, graph, abortController.signal);
     for (let index = 0; index < plan.length; index += 1) {
       if (abortController.signal.aborted || (await isCancelled(run.id))) throw new CancelledError();
       const node = plan[index];
