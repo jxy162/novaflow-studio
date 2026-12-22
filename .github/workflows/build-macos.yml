@@ -6,7 +6,7 @@ on:
       release_tag:
         description: Existing GitHub Release tag
         required: true
-        default: v1.13.0
+        default: v1.13.1
         type: string
 
 permissions:
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VERSION: "1.13.0"
+  VERSION: "1.13.1"
 
 jobs:
   build:
