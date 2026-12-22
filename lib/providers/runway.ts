@@ -1,4 +1,5 @@
-﻿import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, getPath, collectMediaUrls } from "./http";
+﻿import { providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
+import { createGenerationPoller } from "./polling";
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 
@@ -58,16 +59,16 @@ export async function generateRunway(
   let task = (await readProviderJson(response)) as Record<string, unknown>;
   const id = String(task.id || "");
   if (!id) throw new Error("Runway did not return a task id");
-  const timeoutMs = Number(config.timeoutSeconds || 1800) * 1000;
-  const started = Date.now();
+  const poller = createGenerationPoller({
+    kind: request.kind, signal, onProgress, createResponse: response,
+    timeoutSeconds: config.timeoutSeconds,
+    pollIntervalSeconds: config.pollIntervalSeconds || 4
+  });
   let lastStatus = "";
 
   while (!["SUCCEEDED", "FAILED", "CANCELLED"].includes(String(task.status || "").toUpperCase())) {
-    if (Date.now() - started >= timeoutMs) throw new Error("Runway generation timed out");
-    await abortableSleep(Math.max(1, Number(config.pollIntervalSeconds || 4)) * 1000, signal);
-    signal?.throwIfAborted();
-    const statusResponse = await providerFetchWithRetry(`${baseUrl}/v1/tasks/${id}`, { headers, signal });
-    task = (await readProviderJson(statusResponse)) as Record<string, unknown>;
+    await poller.wait(lastStatus);
+    task = (await poller.read(`${baseUrl}/v1/tasks/${id}`, { headers })) as Record<string, unknown>;
     const status = String(task.status || "").toUpperCase();
     if (status !== lastStatus) {
       lastStatus = status;

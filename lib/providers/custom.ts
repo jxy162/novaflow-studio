@@ -1,4 +1,5 @@
-import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, getPath, collectMediaUrls } from "./http";
+import { providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
+import { createGenerationPoller, generationTimeoutMs } from "./polling";
 import type { GenerationRequest, GenerationResult, ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 import { resolveGenerationEndpoint, type ResolvedEndpoint } from "./config";
@@ -385,7 +386,7 @@ export async function generateCustom(
     headers,
     body,
     signal
-  });
+  }, kind === "video" && !endpoint.statusUrl ? generationTimeoutMs(endpoint.timeoutSeconds) : undefined);
   const created = await readProviderJson(createResponse);
   const requestId = idFromResponse(created, endpoint);
 
@@ -423,18 +424,19 @@ export async function generateCustom(
   );
   const successValues = (endpoint.successValues || []).map((item) => item.toLowerCase());
   const failureValues = (endpoint.failureValues || []).map((item) => item.toLowerCase());
-  const timeoutMs = Math.max(10, Number(endpoint.timeoutSeconds || 1800)) * 1000;
-  const started = Date.now();
+  const poller = createGenerationPoller({
+    kind, signal, onProgress, createResponse,
+    timeoutSeconds: endpoint.timeoutSeconds,
+    pollIntervalSeconds: endpoint.pollIntervalSeconds
+  });
   let lastStatus = "";
+  if (createResponse.headers.has("retry-after")) await poller.wait(lastStatus);
 
-  while (Date.now() - started < timeoutMs) {
-    signal?.throwIfAborted();
-    const response = await providerFetchWithRetry(statusTarget, {
+  while (true) {
+    const state = await poller.read(statusTarget, {
       method: String(endpoint.statusMethod || "GET").toUpperCase(),
-      headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status"),
-      signal
+      headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status")
     });
-    const state = await readProviderJson(response);
     const status = statusFromResponse(state, endpoint);
     const normalized = status.toLowerCase();
     if (status !== lastStatus) {
@@ -452,11 +454,9 @@ export async function generateCustom(
           endpoint,
           apiKey
         );
-        const resultResponse = await providerFetchWithRetry(resultTarget, {
-          headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status"),
-          signal
-        });
-        final = await readProviderJson(resultResponse);
+        final = await poller.read(resultTarget, {
+          headers: buildHeaders(endpoint, apiKey, { ...values, id: requestId }, "status")
+        }, "result");
       }
       const urls = extractUrls(final, endpoint);
       if (!urls.length) {
@@ -469,7 +469,6 @@ export async function generateCustom(
         usage: extractProviderUsage(final, config) ?? undefined
       };
     }
-    await abortableSleep(Math.max(1, Number(endpoint.pollIntervalSeconds || 3)) * 1000, signal);
+    await poller.wait(status);
   }
-  throw new Error("Custom provider generation timed out");
 }

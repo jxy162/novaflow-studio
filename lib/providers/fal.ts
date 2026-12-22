@@ -1,4 +1,5 @@
-﻿import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, collectMediaUrls, getPath } from "./http";
+﻿import { providerFetch, readProviderJson, collectMediaUrls, getPath } from "./http";
+import { createGenerationPoller } from "./polling";
 import { applyFieldMap, type FieldMap, type GenerationRequest, type GenerationResult, type ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 
@@ -40,17 +41,16 @@ export async function generateFal(
 
   const responseUrl = String(record.response_url || `${baseUrl}/${model}/requests/${requestId}`);
   const statusUrl = String(record.status_url || `${baseUrl}/${model}/requests/${requestId}/status`);
-  const timeoutMs = Number(config.timeoutSeconds || 1800) * 1000;
-  const started = Date.now();
+  const poller = createGenerationPoller({
+    kind: request.kind, signal, onProgress, createResponse,
+    timeoutSeconds: config.timeoutSeconds,
+    pollIntervalSeconds: config.pollIntervalSeconds
+  });
   let lastStatus = "";
-  while (Date.now() - started < timeoutMs) {
-    await abortableSleep(Math.max(1, Number(config.pollIntervalSeconds || 3)) * 1000, signal);
-    signal?.throwIfAborted();
-    const statusResponse = await providerFetchWithRetry(statusUrl, {
-      headers: { Authorization: `Key ${apiKey}` },
-      signal
-    });
-    const statusBody = (await readProviderJson(statusResponse)) as Record<string, unknown>;
+  const headers = { Authorization: `Key ${apiKey}` };
+  while (true) {
+    await poller.wait(lastStatus);
+    const statusBody = (await poller.read(statusUrl, { headers })) as Record<string, unknown>;
     const status = String(statusBody.status || "").toUpperCase();
     if (status !== lastStatus) {
       lastStatus = status;
@@ -60,11 +60,7 @@ export async function generateFal(
       throw new Error(`fal.ai generation failed: ${JSON.stringify(statusBody).slice(0, 1200)}`);
     }
     if (status === "COMPLETED") {
-      const resultResponse = await providerFetchWithRetry(responseUrl, {
-        headers: { Authorization: `Key ${apiKey}` },
-        signal
-      });
-      const result = await readProviderJson(resultResponse);
+      const result = await poller.read(responseUrl, { headers }, "result");
       const configuredPath = config.resultUrlPath as string | undefined;
       const configured = configuredPath ? getPath(result, configuredPath) : undefined;
       const urls = typeof configured === "string" ? [configured] : collectMediaUrls(result);
@@ -72,5 +68,4 @@ export async function generateFal(
       return { urls, raw: result, requestId, usage: extractProviderUsage(result, config) ?? undefined };
     }
   }
-  throw new Error("fal.ai generation timed out");
 }

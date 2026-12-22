@@ -1,22 +1,17 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { createWriteStream } from "node:fs";
 import { mkdir, stat, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
-import { Readable, Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { promisify } from "node:util";
 import sharp from "sharp";
 import { createAsset, getAsset } from "../lib/assets";
 import { chooseReferenceAsset } from "../lib/character";
 import { loadCharacterGenerationContext } from "../lib/character-service";
-import { env } from "../lib/env";
+import { downloadProviderMedia } from "../lib/providers/download";
 import {
   createVideoThumbnail,
   ensureStorage,
-  extensionFor,
   ffmpegBinary,
-  mediaKind,
   probeMedia,
   publicAssetUrl,
   safeStoragePath
@@ -199,10 +194,6 @@ function safeFilename(name: string) {
   return name.replace(/[^\p{L}\p{N}._-]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 90) || "media";
 }
 
-function mediaLabel(kind: MediaKind) {
-  return kind === "video" ? "videos" : kind === "image" ? "images" : "audio";
-}
-
 async function metadataForFile(fullPath: string, kind: MediaKind) {
   if (kind === "image") {
     const info = await sharp(fullPath).metadata();
@@ -231,52 +222,12 @@ async function downloadGeneratedMedia(
   expectedKind: MediaKind,
   signal?: AbortSignal
 ) {
-  const target = await assertSafeOutboundUrl(url);
-  const timeoutSignal = AbortSignal.timeout(10 * 60_000);
-  const response = await fetch(target, {
-    redirect: "follow",
-    signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
-    headers: { "User-Agent": "NovaFlow-Studio/1.0" }
-  });
-  if (!response.ok || !response.body) throw new Error(`Could not download generated ${expectedKind}: HTTP ${response.status}`);
-  const contentType = (response.headers.get("content-type") || "").split(";")[0].trim();
-  const kind = mediaKind(contentType);
-  if (kind !== expectedKind && contentType !== "application/octet-stream") {
-    throw new Error(`Provider returned ${contentType || "unknown content type"}, expected ${expectedKind}`);
-  }
-  const maxBytes = env().MAX_DOWNLOAD_MB * 1024 * 1024;
-  const declared = Number(response.headers.get("content-length") || 0);
-  if (declared > maxBytes) throw new Error(`Generated file exceeds MAX_DOWNLOAD_MB (${env().MAX_DOWNLOAD_MB} MB)`);
-
   const settings = await storage();
-  const folder = mediaLabel(expectedKind);
-  const relativeFolder = `${folder}/${randomUUID()}`;
-  const guessedExtension = extensionFor(contentType || `${expectedKind}/${expectedKind === "image" ? "png" : "mp4"}`, "", url);
-  const extension = guessedExtension === ".bin"
-    ? expectedKind === "video" ? ".mp4" : expectedKind === "image" ? ".png" : ".mp3"
-    : guessedExtension;
-  const relativePath = `${relativeFolder}${extension}`;
-  const fullPath = safeStoragePath(relativePath, settings.generatedDir);
-  await mkdir(resolve(settings.generatedDir, folder), { recursive: true });
   await mkdir(resolve(settings.generatedDir, "thumbnails"), { recursive: true });
-
-  let bytes = 0;
-  const limiter = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      bytes += chunk.length;
-      if (bytes > maxBytes) {
-        callback(new Error(`Generated file exceeds MAX_DOWNLOAD_MB (${env().MAX_DOWNLOAD_MB} MB)`));
-      } else {
-        callback(null, chunk);
-      }
-    }
-  });
-  try {
-    await pipeline(Readable.fromWeb(response.body as never), limiter, createWriteStream(fullPath));
-  } catch (error) {
-    await unlink(fullPath).catch(() => undefined);
-    throw error;
-  }
+  const { contentType, extension, relativePath, fullPath, bytes } = await downloadProviderMedia(
+    url, expectedKind, settings.generatedDir, signal,
+    async (message) => emit(run.id, message, "info", node.id)
+  );
 
   const probed = await metadataForFile(fullPath, expectedKind);
   let thumbnailPath: string | null = null;

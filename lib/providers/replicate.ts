@@ -1,4 +1,5 @@
-﻿import { abortableSleep, providerFetch, providerFetchWithRetry, readProviderJson, getPath, collectMediaUrls } from "./http";
+﻿import { providerFetch, readProviderJson, getPath, collectMediaUrls } from "./http";
+import { createGenerationPoller } from "./polling";
 import { applyFieldMap, type FieldMap, type GenerationRequest, type GenerationResult, type ProviderRow } from "./types";
 import { extractProviderUsage } from "../token-usage";
 
@@ -37,7 +38,7 @@ export async function generateReplicate(
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
-      Prefer: "wait=10"
+      ...(request.kind === "image" ? { Prefer: "wait=10" } : {})
     },
     body: JSON.stringify(payload),
     signal
@@ -45,20 +46,19 @@ export async function generateReplicate(
   let prediction = (await readProviderJson(createResponse)) as Record<string, unknown>;
   const requestId = String(prediction.id || "");
   const pollUrl = String(prediction.urls && (prediction.urls as Record<string, unknown>).get || "");
-  const timeoutMs = Number(config.timeoutSeconds || 1800) * 1000;
-  const started = Date.now();
+  const poller = createGenerationPoller({
+    kind: request.kind, signal, onProgress, createResponse,
+    timeoutSeconds: config.timeoutSeconds,
+    pollIntervalSeconds: config.pollIntervalSeconds
+  });
   let lastStatus = "";
 
   while (!["succeeded", "failed", "canceled"].includes(String(prediction.status || ""))) {
-    if (Date.now() - started >= timeoutMs) throw new Error("Replicate generation timed out");
-    await abortableSleep(Math.max(1, Number(config.pollIntervalSeconds || 3)) * 1000, signal);
-    signal?.throwIfAborted();
     if (!pollUrl) throw new Error("Replicate did not return a polling URL");
-    const response = await providerFetchWithRetry(pollUrl, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      signal
-    });
-    prediction = (await readProviderJson(response)) as Record<string, unknown>;
+    await poller.wait(lastStatus);
+    prediction = (await poller.read(pollUrl, {
+      headers: { Authorization: `Bearer ${apiKey}` }
+    })) as Record<string, unknown>;
     const status = String(prediction.status || "");
     if (status !== lastStatus) {
       lastStatus = status;
